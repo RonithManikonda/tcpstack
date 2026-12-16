@@ -8,6 +8,7 @@ FetchContent_MakeAvailable(googletest)
 
 set(TCPSTACK_TESTS
   test_bytes
+  test_checksum
   test_hex
 )
 
