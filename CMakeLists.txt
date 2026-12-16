@@ -1,0 +1,46 @@
+cmake_minimum_required(VERSION 3.20)
+project(tcpstack LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+if(NOT CMAKE_BUILD_TYPE)
+  set(CMAKE_BUILD_TYPE Release CACHE STRING "" FORCE)
+endif()
+
+option(TCPSTACK_BUILD_TESTS "Build the test suite" ON)
+set(TCPSTACK_SANITIZER "none" CACHE STRING
+  "Sanitizer: none|address|undefined|thread|address,undefined")
+set_property(CACHE TCPSTACK_SANITIZER PROPERTY STRINGS
+  none address undefined thread "address,undefined")
+
+# ---- Sanitizers --------------------------------------------------------------
+# Set for the whole tree before any target exists, so GoogleTest is instrumented
+# too. Mixing instrumented and plain code gives false container-overflow reports.
+if(NOT TCPSTACK_SANITIZER STREQUAL "none")
+  add_compile_options(-fsanitize=${TCPSTACK_SANITIZER} -g -O1 -fno-omit-frame-pointer)
+  add_link_options(-fsanitize=${TCPSTACK_SANITIZER})
+  # UBSan's default is to print and keep going, so a test with UB still passes.
+  if(TCPSTACK_SANITIZER MATCHES "undefined")
+    add_compile_options(-fno-sanitize-recover=undefined)
+  endif()
+endif()
+
+# Warnings for our own targets only, not for fetched dependencies.
+add_library(tcpstack_warnings INTERFACE)
+target_compile_options(tcpstack_warnings INTERFACE -Wall -Wextra -Wpedantic)
+
+# ---- Core library (no I/O, threads or clocks) --------------------------------
+add_library(tcpstack STATIC
+  src/hex.cpp
+)
+target_include_directories(tcpstack PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_compile_features(tcpstack PUBLIC cxx_std_20)
+target_link_libraries(tcpstack PRIVATE tcpstack_warnings)
+
+if(TCPSTACK_BUILD_TESTS)
+  enable_testing()
+  add_subdirectory(test)
+endif()
