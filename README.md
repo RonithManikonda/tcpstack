@@ -1,5 +1,7 @@
 # tcpstack
 
+[![ci](https://github.com/RonithManikonda/tcpstack/actions/workflows/ci.yml/badge.svg)](https://github.com/RonithManikonda/tcpstack/actions/workflows/ci.yml)
+
 A userspace TCP/IP stack in C++20: raw Ethernet frames in, reliable byte
 streams out.
 
