@@ -5,8 +5,8 @@
 A userspace TCP/IP stack in C++20: raw Ethernet frames in, reliable byte
 streams out.
 
-**Status: just started.** The build, the test setup and a small hex dump helper
-exist. There is no networking code yet.
+**Status: just started.** The build, the test setup, a hex dump helper and the
+bounds-checked byte reader and writer exist. No protocol is implemented yet.
 
 ## Goal
 

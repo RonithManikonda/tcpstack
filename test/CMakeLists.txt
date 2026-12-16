@@ -7,6 +7,7 @@ set(BUILD_GMOCK OFF CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(googletest)
 
 set(TCPSTACK_TESTS
+  test_bytes
   test_hex
 )
 
