@@ -42,10 +42,10 @@ cmake --build build -j
 ctest --test-dir build --output-on-failure
 ```
 
-To run the tests under AddressSanitizer and UndefinedBehaviorSanitizer:
+`scripts/check.sh` does that and then repeats it with AddressSanitizer and
+UndefinedBehaviorSanitizer on. It can also run other configs by name:
 
 ```bash
-cmake -S . -B build-asan-ubsan -DCMAKE_BUILD_TYPE=Debug -DTCPSTACK_SANITIZER=address,undefined
-cmake --build build-asan-ubsan -j
-ctest --test-dir build-asan-ubsan --output-on-failure
+scripts/check.sh                 # default and asan-ubsan
+scripts/check.sh release tsan    # just these
 ```
