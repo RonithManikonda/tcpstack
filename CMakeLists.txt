@@ -34,7 +34,9 @@ target_compile_options(tcpstack_warnings INTERFACE -Wall -Wextra -Wpedantic)
 
 # ---- Core library (no I/O, threads or clocks) --------------------------------
 add_library(tcpstack STATIC
+  src/address.cpp
   src/checksum.cpp
+  src/ethernet.cpp
   src/hex.cpp
 )
 target_include_directories(tcpstack PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)

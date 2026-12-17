@@ -40,12 +40,12 @@ std::uint16_t internet_checksum(std::span<const std::uint8_t> data) {
     return sum.value();
 }
 
-Checksum pseudo_header_checksum(std::uint32_t source, std::uint32_t destination,
+Checksum pseudo_header_checksum(Ipv4Address source, Ipv4Address destination,
                                 std::uint8_t protocol, std::uint16_t length) {
     std::array<std::uint8_t, 12> header{};
     Writer out(header);
-    out.u32(source);
-    out.u32(destination);
+    out.u32(source.value());
+    out.u32(destination.value());
     out.u8(0);
     out.u8(protocol);
     out.u16(length);

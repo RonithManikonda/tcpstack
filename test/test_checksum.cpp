@@ -15,6 +15,7 @@
 
 using tcpstack::Checksum;
 using tcpstack::internet_checksum;
+using tcpstack::Ipv4Address;
 using tcpstack::pseudo_header_checksum;
 using Bytes = std::vector<std::uint8_t>;
 
@@ -152,7 +153,7 @@ TEST(PseudoHeader, MatchesTheBytesWrittenOut) {
     Bytes flat = hex("c0a80001 0a0000c7 00 06 0017");
     flat.insert(flat.end(), segment.begin(), segment.end());
 
-    auto sum = pseudo_header_checksum(0xc0a80001, 0x0a0000c7, kTcp, length);
+    auto sum = pseudo_header_checksum({192, 168, 0, 1}, {10, 0, 0, 199}, kTcp, length);
     sum.add(segment);
     EXPECT_EQ(sum.value(), naive_checksum(flat));
 }
@@ -160,7 +161,7 @@ TEST(PseudoHeader, MatchesTheBytesWrittenOut) {
 // Summed by hand: the pseudo-header words add up to 18233 and the datagram's to
 // 98e1, together 21b14, which folds to 1b16. The complement is e4e9.
 TEST(PseudoHeader, UdpKnownValue) {
-    auto sum = pseudo_header_checksum(0xc0a80001, 0xc0a800c7, kUdp, 10);
+    auto sum = pseudo_header_checksum({192, 168, 0, 1}, {192, 168, 0, 199}, kUdp, 10);
     auto received = sum;
 
     sum.add(hex("0035 3039 000a 0000 6869"));
@@ -171,9 +172,12 @@ TEST(PseudoHeader, UdpKnownValue) {
 }
 
 TEST(PseudoHeader, EveryFieldCounts) {
-    const auto base = pseudo_header_checksum(0xc0a80001, 0xc0a800c7, kTcp, 20).value();
-    EXPECT_NE(pseudo_header_checksum(0xc0a80002, 0xc0a800c7, kTcp, 20).value(), base);
-    EXPECT_NE(pseudo_header_checksum(0xc0a80001, 0xc0a800c8, kTcp, 20).value(), base);
-    EXPECT_NE(pseudo_header_checksum(0xc0a80001, 0xc0a800c7, kUdp, 20).value(), base);
-    EXPECT_NE(pseudo_header_checksum(0xc0a80001, 0xc0a800c7, kTcp, 21).value(), base);
+    const Ipv4Address a(192, 168, 0, 1);
+    const Ipv4Address b(192, 168, 0, 199);
+    const Ipv4Address other(192, 168, 0, 2);
+    const auto base = pseudo_header_checksum(a, b, kTcp, 20).value();
+    EXPECT_NE(pseudo_header_checksum(other, b, kTcp, 20).value(), base);
+    EXPECT_NE(pseudo_header_checksum(a, other, kTcp, 20).value(), base);
+    EXPECT_NE(pseudo_header_checksum(a, b, kUdp, 20).value(), base);
+    EXPECT_NE(pseudo_header_checksum(a, b, kTcp, 21).value(), base);
 }

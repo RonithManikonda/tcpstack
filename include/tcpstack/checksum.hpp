@@ -10,6 +10,8 @@
 #include <cstdint>
 #include <span>
 
+#include "tcpstack/address.hpp"
+
 namespace tcpstack {
 
 // Sums data that arrives in pieces. The result is the same as for one contiguous
@@ -34,9 +36,9 @@ std::uint16_t internet_checksum(std::span<const std::uint8_t> data);
 
 // A checksum that already covers the IPv4 pseudo-header. TCP (RFC 9293 §3.1) and
 // UDP (RFC 768) include it so that a segment delivered to the wrong address or
-// protocol is caught. Addresses are in host order. `length` is that of the TCP or
-// UDP header plus its data; the caller adds those bytes next.
-Checksum pseudo_header_checksum(std::uint32_t source, std::uint32_t destination,
+// protocol is caught. `length` is that of the TCP or UDP header plus its data; the
+// caller adds those bytes next.
+Checksum pseudo_header_checksum(Ipv4Address source, Ipv4Address destination,
                                 std::uint8_t protocol, std::uint16_t length);
 
 }  // namespace tcpstack
