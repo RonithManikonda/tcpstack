@@ -99,7 +99,7 @@ TEST(Ethernet, PaddingStaysInThePayload) {
 TEST(Ethernet, WriteFailsIfTheBufferIsTooSmall) {
     std::array<std::uint8_t, EthernetHeader::kSize> buffer{};
     for (std::size_t n = 0; n < buffer.size(); ++n) {
-        Writer out(std::span(buffer).first(n));
+        Writer out{std::span(buffer).first(n)};
         write_ethernet(out, kHeader);
         EXPECT_FALSE(out.ok()) << n << " bytes";
         EXPECT_EQ(out.size(), 0u);

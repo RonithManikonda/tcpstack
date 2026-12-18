@@ -66,7 +66,7 @@ TEST(MacAddress, ReadTakesSixBytesOrFails) {
     EXPECT_TRUE(in.ok());
     EXPECT_EQ(in.remaining(), 1u);
 
-    Reader cut(std::span(data).first(5));
+    Reader cut{std::span(data).first(5)};
     EXPECT_EQ(MacAddress::read(cut), MacAddress{});
     EXPECT_FALSE(cut.ok());
 }
