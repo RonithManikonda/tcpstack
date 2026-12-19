@@ -1,0 +1,246 @@
+// Seeded random mutation of valid frames, run through every parser with the same
+// checks the libFuzzer targets use (fuzz/checks.hpp). libFuzzer only builds with
+// Linux clang; this runs in every configuration, under ASan and UBSan too, and is
+// replayed from its seed like any other random test.
+#include <gtest/gtest.h>
+
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <random>
+#include <span>
+#include <vector>
+
+#include "checks.hpp"
+#include "seed.hpp"
+#include "tcpstack/hex.hpp"
+
+using namespace tcpstack;
+using Bytes = std::vector<std::uint8_t>;
+
+namespace {
+
+const MacAddress kMacA({0x02, 0x00, 0x00, 0x00, 0x00, 0x01});
+const MacAddress kMacB({0x02, 0x00, 0x00, 0x00, 0x00, 0x02});
+const Ipv4Address kIpA(10, 0, 0, 1);
+const Ipv4Address kIpB(10, 0, 0, 2);
+
+constexpr std::size_t kEthernetMin = 60;  // without the frame check sequence
+
+Bytes finish(std::vector<std::uint8_t> buffer, const Writer& out) {
+    EXPECT_TRUE(out.ok());
+    buffer.resize(out.size());
+    if (buffer.size() < kEthernetMin) buffer.resize(kEthernetMin, 0);  // Ethernet padding
+    return buffer;
+}
+
+Bytes arp_frame() {
+    Bytes buffer(128);
+    Writer out(buffer);
+    write_ethernet(out, {MacAddress::broadcast(), kMacA, EtherType::arp});
+    write_arp(out, {ArpOperation::request, kMacA, kIpA, MacAddress(), kIpB});
+    return finish(std::move(buffer), out);
+}
+
+Bytes tcp_frame(const TcpHeader& header, const TcpOptions& options, std::span<const std::uint8_t> data) {
+    Bytes buffer(2048);
+    Writer out(buffer);
+    write_ethernet(out, {kMacB, kMacA, EtherType::ipv4});
+    Ipv4Header ip;
+    ip.protocol = IpProtocol::tcp;
+    ip.source = kIpA;
+    ip.destination = kIpB;
+    ip.dont_fragment = true;
+    write_ipv4(out, ip, TcpHeader::kMinSize + tcp_options_size(options) + data.size());
+    write_tcp(out, header, options, data, kIpA, kIpB);
+    return finish(std::move(buffer), out);
+}
+
+// A SYN with every option the stack understands.
+Bytes syn_frame() {
+    TcpHeader header{.source_port = 40000, .destination_port = 80, .seq = 1000,
+                     .flags = tcp_flags::syn, .window = 65535};
+    TcpOptions options;
+    options.mss = 1460;
+    options.sack_permitted = true;
+    options.timestamps = TcpTimestamps{1, 0};
+    options.window_scale = 7;
+    return tcp_frame(header, options, {});
+}
+
+// A data segment carrying SACK blocks and timestamps.
+Bytes data_frame() {
+    TcpHeader header{.source_port = 80, .destination_port = 40000, .seq = 5000, .ack = 1001,
+                     .flags = tcp_flags::ack | tcp_flags::psh, .window = 512};
+    TcpOptions options;
+    options.timestamps = TcpTimestamps{77, 66};
+    options.sack_blocks[0] = {2000, 3000};
+    options.sack_blocks[1] = {4000, 4500};
+    options.sack_count = 2;
+    const Bytes data{'h', 'e', 'l', 'l', 'o', ',', ' ', 't', 'c', 'p'};
+    return tcp_frame(header, options, data);
+}
+
+// IPv4 with a 4-byte option (IHL 6) carrying a UDP-numbered payload, which no
+// parser behind IPv4 handles yet.
+Bytes ipv4_options_frame() {
+    Bytes buffer(128);
+    Writer out(buffer);
+    write_ethernet(out, {kMacB, kMacA, EtherType::ipv4});
+    const std::size_t ip_start = out.size();
+    out.u8(0x46);
+    out.u8(0);
+    out.u16(24 + 8);  // header with options, then 8 bytes
+    out.u16(0x1234);
+    out.u16(0);
+    out.u8(64);
+    out.u8(static_cast<std::uint8_t>(IpProtocol::udp));
+    out.u16(0);
+    out.u32(kIpA.value());
+    out.u32(kIpB.value());
+    out.u32(0x01010100);  // NOP NOP NOP end-of-list
+    out.zeros(8);
+    Bytes frame = finish(std::move(buffer), out);
+    fuzz::fix_ipv4_checksum(std::span(frame).subspan(ip_start));
+    return frame;
+}
+
+// Values that tend to sit on a boundary of some length or flag check.
+constexpr std::uint8_t kInteresting[] = {0x00, 0x01, 0x02, 0x04, 0x05, 0x06, 0x08, 0x0a, 0x0f,
+                                         0x10, 0x20, 0x3f, 0x40, 0x45, 0x4f, 0x50, 0x7f, 0x80,
+                                         0xa0, 0xf0, 0xfe, 0xff};
+
+void mutate(Bytes& frame, std::mt19937_64& rng) {
+    const std::size_t count = 1 + rng() % 4;
+    for (std::size_t i = 0; i < count; ++i) {
+        const std::size_t at = frame.empty() ? 0 : rng() % frame.size();
+        switch (rng() % 7) {
+            case 0:
+                if (!frame.empty()) frame[at] ^= static_cast<std::uint8_t>(1u << rng() % 8);
+                break;
+            case 1:
+                if (!frame.empty()) frame[at] = static_cast<std::uint8_t>(rng());
+                break;
+            case 2:
+                if (!frame.empty()) frame[at] = kInteresting[rng() % std::size(kInteresting)];
+                break;
+            case 3:  // cut short, sometimes inside a header
+                frame.resize(frame.empty() ? 0 : rng() % frame.size());
+                break;
+            case 4:  // trailing junk
+                for (std::size_t n = 1 + rng() % 16; n > 0; --n) {
+                    frame.push_back(static_cast<std::uint8_t>(rng()));
+                }
+                break;
+            case 5:  // shifts every field after it
+                frame.insert(frame.begin() + static_cast<std::ptrdiff_t>(at),
+                             static_cast<std::uint8_t>(rng()));
+                break;
+            case 6:
+                if (!frame.empty()) frame.erase(frame.begin() + static_cast<std::ptrdiff_t>(at));
+                break;
+        }
+    }
+}
+
+// Most mutations break a checksum and stop there. Repairing them on half the
+// inputs lets the rest reach the options parser and the round trips.
+void fix_checksums(Bytes& frame) {
+    if (frame.size() < EthernetHeader::kSize + Ipv4Header::kMinSize) return;
+    if (frame[12] != 0x08 || frame[13] != 0x00) return;
+    const auto ip = std::span(frame).subspan(EthernetHeader::kSize);
+    fuzz::fix_ipv4_checksum(ip);
+
+    const std::size_t header_length = std::size_t{ip[0] & 0x0fu} * 4;
+    const std::size_t total_length = std::size_t{ip[2]} << 8 | ip[3];
+    if (ip[9] != static_cast<std::uint8_t>(IpProtocol::tcp) || header_length < Ipv4Header::kMinSize ||
+        header_length > total_length || total_length > ip.size()) {
+        return;
+    }
+    const Ipv4Address source(ip[12], ip[13], ip[14], ip[15]);
+    const Ipv4Address destination(ip[16], ip[17], ip[18], ip[19]);
+    fuzz::fix_tcp_checksum(ip.subspan(header_length, total_length - header_length), source,
+                           destination);
+}
+
+}  // namespace
+
+TEST(Mutation, SeedFramesPassEveryCheck) {
+    for (const Bytes& frame : {arp_frame(), syn_frame(), data_frame(), ipv4_options_frame()}) {
+        fuzz::Reached reached;
+        EXPECT_EQ(fuzz::check_frame(frame, &reached), nullptr) << hex_dump(frame);
+        EXPECT_TRUE(reached.arp || reached.ipv4) << hex_dump(frame);
+    }
+    fuzz::Reached reached;
+    ASSERT_EQ(fuzz::check_frame(syn_frame(), &reached), nullptr);
+    EXPECT_TRUE(reached.tcp);
+}
+
+TEST(Mutation, MutatedFramesNeverBreakAParser) {
+    const std::uint64_t seed = test_seed();
+    SCOPED_TRACE(seed_message(seed));
+    std::mt19937_64 rng(seed);
+
+    const std::vector<Bytes> seeds{arp_frame(), syn_frame(), data_frame(), ipv4_options_frame()};
+    constexpr int kRounds = 40000;
+    int arp = 0, ipv4 = 0, tcp = 0;
+    for (int round = 0; round < kRounds; ++round) {
+        Bytes frame = seeds[rng() % seeds.size()];
+        mutate(frame, rng);
+        if (rng() % 2 == 0) fix_checksums(frame);
+
+        // An exact-size heap copy: a vector may have spare capacity after its
+        // end, where an over-read wouldn't be reported.
+        const auto copy = std::make_unique<std::uint8_t[]>(frame.size());
+        std::copy(frame.begin(), frame.end(), copy.get());
+        const std::span<const std::uint8_t> input(copy.get(), frame.size());
+
+        fuzz::Reached reached;
+        const char* why = fuzz::check_frame(input, &reached);
+        ASSERT_EQ(why, nullptr) << "round " << round << ": " << why << "\n" << hex_dump(frame);
+        arp += reached.arp;
+        ipv4 += reached.ipv4;
+        tcp += reached.tcp;
+    }
+    // The mutations are only useful if a good share still gets through each
+    // layer; otherwise the deep code is never fed anything.
+    EXPECT_GT(arp, kRounds / 50);
+    EXPECT_GT(ipv4, kRounds / 10);
+    EXPECT_GT(tcp, kRounds / 20);
+}
+
+// The options area alone, from random bytes: every length, kind and truncation.
+TEST(Mutation, RandomTcpOptions) {
+    const std::uint64_t seed = test_seed();
+    SCOPED_TRACE(seed_message(seed));
+    std::mt19937_64 rng(seed);
+
+    for (int round = 0; round < 40000; ++round) {
+        const std::size_t size = rng() % (TcpHeader::kMaxOptions + 1);
+        const auto bytes = std::make_unique<std::uint8_t[]>(size);
+        for (std::size_t i = 0; i < size; ++i) {
+            // Mostly small kinds and lengths, which is where the options live.
+            bytes[i] = static_cast<std::uint8_t>(rng() % 4 == 0 ? rng() : rng() % 12);
+        }
+        const std::span<const std::uint8_t> input(bytes.get(), size);
+        ASSERT_EQ(fuzz::check_tcp_options(input), nullptr) << hex_dump(input);
+    }
+}
+
+// Turned up while writing the round trip in fuzz::check_tcp, which compares whole
+// TcpOptions: two SACK options in one segment, the second with fewer blocks, left
+// the first one's extra blocks behind. They were invisible through sacks() but
+// made two equal option sets compare unequal. Random mutation rarely builds this
+// shape, so it gets a test of its own.
+TEST(Mutation, SecondSackOptionReplacesTheFirst) {
+    const auto bytes = parse_hex(
+        "0101 051a 00000001 00000002 00000003 00000004 00000005 00000006"
+        " 0101 050a 00000007 00000008");
+    ASSERT_TRUE(bytes);
+    TcpOptions options;
+    ASSERT_EQ(parse_tcp_options(*bytes, options), TcpError::none);
+    TcpOptions expected;
+    expected.sack_blocks[0] = {7, 8};
+    expected.sack_count = 1;
+    EXPECT_EQ(options, expected);
+}

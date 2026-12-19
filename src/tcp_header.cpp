@@ -48,6 +48,9 @@ void read_option(std::uint8_t kind, std::span<const std::uint8_t> body, TcpOptio
             if (body.size() % kSackBlockLength != 0 || n == 0 || n > TcpOptions::kMaxSackBlocks) {
                 break;
             }
+            // A later SACK option replaces an earlier one. Clear the old blocks
+            // so none survive past the new count, where operator== would see them.
+            out.sack_blocks = {};
             for (std::size_t i = 0; i < n; ++i) {
                 const std::uint32_t left = in.u32();
                 out.sack_blocks[i] = SackBlock{left, in.u32()};

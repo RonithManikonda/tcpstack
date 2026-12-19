@@ -11,6 +11,7 @@ if(NOT CMAKE_BUILD_TYPE)
 endif()
 
 option(TCPSTACK_BUILD_TESTS "Build the test suite" ON)
+option(TCPSTACK_FUZZ "Build the libFuzzer targets in fuzz/ (Linux clang only)" OFF)
 set(TCPSTACK_SANITIZER "none" CACHE STRING
   "Sanitizer: none|address|undefined|thread|address,undefined")
 set_property(CACHE TCPSTACK_SANITIZER PROPERTY STRINGS
@@ -26,6 +27,17 @@ if(NOT TCPSTACK_SANITIZER STREQUAL "none")
   if(TCPSTACK_SANITIZER MATCHES "undefined")
     add_compile_options(-fno-sanitize-recover=undefined)
   endif()
+endif()
+
+# ---- Fuzzing -----------------------------------------------------------------
+# Coverage instrumentation everywhere, so the fuzzer can see inside the library.
+# Only the targets in fuzz/ link the fuzzing engine. Apple clang reports itself
+# as AppleClang and has no libFuzzer, so it is refused here.
+if(TCPSTACK_FUZZ)
+  if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+    message(FATAL_ERROR "TCPSTACK_FUZZ needs clang with libFuzzer, not ${CMAKE_CXX_COMPILER_ID}")
+  endif()
+  add_compile_options(-fsanitize=fuzzer-no-link)
 endif()
 
 # Warnings for our own targets only, not for fetched dependencies.
@@ -49,4 +61,8 @@ target_link_libraries(tcpstack PRIVATE tcpstack_warnings)
 if(TCPSTACK_BUILD_TESTS)
   enable_testing()
   add_subdirectory(test)
+endif()
+
+if(TCPSTACK_FUZZ)
+  add_subdirectory(fuzz)
 endif()

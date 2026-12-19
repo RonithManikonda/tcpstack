@@ -9,7 +9,8 @@ streams out.
 bounds-checked byte reader and writer, the Internet checksum, and MAC and IPv4
 address types. Ethernet II, ARP, IPv4 and TCP headers (with MSS, window scale,
 SACK and timestamp options) can be parsed and built, and there is a bounded ARP
-cache. There is no connection handling, ICMP or UDP yet.
+cache. Every parser is fuzzed. There is no connection handling, ICMP or UDP
+yet.
 
 ## Goal
 
@@ -54,3 +55,18 @@ UndefinedBehaviorSanitizer on. It can also run other configs by name:
 scripts/check.sh                 # default and asan-ubsan
 scripts/check.sh release tsan    # just these
 ```
+
+## Fuzzing
+
+Each parser has a libFuzzer target in `fuzz/`. Besides the crashes and
+over-reads that AddressSanitizer and UndefinedBehaviorSanitizer catch, the
+targets check that views stay inside the input and that anything that parses
+can be built again and parses back the same. libFuzzer needs clang on Linux:
+
+```bash
+scripts/fuzz.sh          # 60 seconds per target
+scripts/fuzz.sh 600      # longer
+```
+
+CI runs it on every push. The same checks also run in the normal test suite on
+every platform, as a seeded random-mutation test (`test/test_mutation.cpp`).

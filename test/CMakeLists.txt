@@ -14,11 +14,14 @@ set(TCPSTACK_TESTS
   test_ethernet
   test_hex
   test_ipv4
+  test_mutation
   test_tcp_header
 )
 
 foreach(test ${TCPSTACK_TESTS})
   add_executable(${test} ${test}.cpp)
   target_link_libraries(${test} PRIVATE tcpstack tcpstack_warnings GTest::gtest_main)
+  # For fuzz/checks.hpp, which the mutation test shares with the fuzzers.
+  target_include_directories(${test} PRIVATE ${PROJECT_SOURCE_DIR}/fuzz)
   add_test(NAME ${test} COMMAND ${test})
 endforeach()

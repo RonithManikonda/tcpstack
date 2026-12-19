@@ -40,3 +40,29 @@ jobs:
 
       - name: Build and test
         run: scripts/check.sh ${{ matrix.config }}
+
+  # libFuzzer needs Linux clang. A short run per parser on every push catches
+  # regressions; longer runs are done by hand with scripts/fuzz.sh.
+  fuzz:
+    name: fuzz (ubuntu clang, libFuzzer)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CC: clang
+      CXX: clang++
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compiler version
+        run: $CXX --version
+
+      - name: Fuzz each parser for 60 seconds
+        run: scripts/fuzz.sh 60
+
+      - name: Upload crashing inputs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-artifacts
+          path: build-fuzz/artifacts/
+          if-no-files-found: ignore
