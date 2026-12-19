@@ -13,6 +13,7 @@ set(TCPSTACK_TESTS
   test_checksum
   test_ethernet
   test_hex
+  test_ipv4
 )
 
 foreach(test ${TCPSTACK_TESTS})

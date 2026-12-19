@@ -39,6 +39,7 @@ add_library(tcpstack STATIC
   src/checksum.cpp
   src/ethernet.cpp
   src/hex.cpp
+  src/ipv4.cpp
 )
 target_include_directories(tcpstack PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_compile_features(tcpstack PUBLIC cxx_std_20)

@@ -7,8 +7,8 @@ streams out.
 
 **Status: just started.** The groundwork exists: a hex dump helper, the
 bounds-checked byte reader and writer, the Internet checksum, and MAC and IPv4
-address types. Ethernet II headers and ARP packets can be parsed and built, and
-there is a bounded ARP cache. IP, ICMP, UDP and TCP are not implemented yet.
+address types. Ethernet II, ARP and IPv4 headers can be parsed and built, and
+there is a bounded ARP cache. ICMP, UDP and TCP are not implemented yet.
 
 ## Goal
 
