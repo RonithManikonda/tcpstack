@@ -8,6 +8,7 @@ FetchContent_MakeAvailable(googletest)
 
 set(TCPSTACK_TESTS
   test_address
+  test_arp
   test_bytes
   test_checksum
   test_ethernet
