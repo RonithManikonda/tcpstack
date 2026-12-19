@@ -14,6 +14,7 @@ set(TCPSTACK_TESTS
   test_ethernet
   test_hex
   test_ipv4
+  test_tcp_header
 )
 
 foreach(test ${TCPSTACK_TESTS})
