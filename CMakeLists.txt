@@ -53,10 +53,19 @@ add_library(tcpstack STATIC
   src/hex.cpp
   src/ipv4.cpp
   src/tcp_header.cpp
+  src/time.cpp
 )
 target_include_directories(tcpstack PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_compile_features(tcpstack PUBLIC cxx_std_20)
 target_link_libraries(tcpstack PRIVATE tcpstack_warnings)
+
+# ---- Simulated network (tests and tools only) --------------------------------
+# Kept out of the core library: the stack itself never sees a simulator type.
+add_library(tcpstack_sim STATIC
+  sim/src/event_queue.cpp
+)
+target_include_directories(tcpstack_sim PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/sim/include)
+target_link_libraries(tcpstack_sim PUBLIC tcpstack PRIVATE tcpstack_warnings)
 
 if(TCPSTACK_BUILD_TESTS)
   enable_testing()

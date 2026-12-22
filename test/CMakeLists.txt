@@ -11,16 +11,20 @@ set(TCPSTACK_TESTS
   test_arp
   test_bytes
   test_checksum
+  test_clock
   test_ethernet
   test_hex
   test_ipv4
   test_mutation
   test_tcp_header
+  test_event_queue
+  test_time
 )
 
 foreach(test ${TCPSTACK_TESTS})
   add_executable(${test} ${test}.cpp)
-  target_link_libraries(${test} PRIVATE tcpstack tcpstack_warnings GTest::gtest_main)
+  # tcpstack_sim brings in the core library too.
+  target_link_libraries(${test} PRIVATE tcpstack_sim tcpstack_warnings GTest::gtest_main)
   # For fuzz/checks.hpp, which the mutation test shares with the fuzzers.
   target_include_directories(${test} PRIVATE ${PROJECT_SOURCE_DIR}/fuzz)
   add_test(NAME ${test} COMMAND ${test})
