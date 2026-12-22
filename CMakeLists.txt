@@ -63,6 +63,7 @@ target_link_libraries(tcpstack PRIVATE tcpstack_warnings)
 # Kept out of the core library: the stack itself never sees a simulator type.
 add_library(tcpstack_sim STATIC
   sim/src/event_queue.cpp
+  sim/src/link.cpp
 )
 target_include_directories(tcpstack_sim PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/sim/include)
 target_link_libraries(tcpstack_sim PUBLIC tcpstack PRIVATE tcpstack_warnings)

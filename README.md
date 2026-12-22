@@ -9,8 +9,9 @@ streams out.
 bounds-checked byte reader and writer, the Internet checksum, and MAC and IPv4
 address types. Ethernet II, ARP, IPv4 and TCP headers (with MSS, window scale,
 SACK and timestamp options) can be parsed and built, and there is a bounded ARP
-cache. Every parser is fuzzed. The simulator has its first pieces, a fake
-clock and a deterministic event queue. There is no connection handling, ICMP or
+cache. Every parser is fuzzed. The simulator has its first pieces: a fake
+clock, a deterministic event queue, and a point-to-point link with latency, a
+bit rate, an MTU and bounded queues. There is no connection handling, ICMP or
 UDP yet.
 
 ## Goal

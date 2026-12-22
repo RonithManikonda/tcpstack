@@ -62,6 +62,7 @@ public:
     bool empty() const { return events_.empty(); }
     std::size_t size() const { return events_.size(); }
     std::size_t limit() const { return limit_; }
+    const Clock& clock() const { return clock_; }
 
     // The time of the earliest pending event. Only meaningful if !empty().
     Instant next_time() const;

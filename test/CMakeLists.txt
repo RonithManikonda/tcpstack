@@ -15,6 +15,7 @@ set(TCPSTACK_TESTS
   test_ethernet
   test_hex
   test_ipv4
+  test_link
   test_mutation
   test_tcp_header
   test_event_queue
