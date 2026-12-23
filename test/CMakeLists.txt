@@ -14,6 +14,7 @@ set(TCPSTACK_TESTS
   test_clock
   test_ethernet
   test_hex
+  test_impairments
   test_ipv4
   test_link
   test_mutation

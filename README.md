@@ -11,8 +11,9 @@ address types. Ethernet II, ARP, IPv4 and TCP headers (with MSS, window scale,
 SACK and timestamp options) can be parsed and built, and there is a bounded ARP
 cache. Every parser is fuzzed. The simulator has its first pieces: a fake
 clock, a deterministic event queue, and a point-to-point link with latency, a
-bit rate, an MTU and bounded queues. There is no connection handling, ICMP or
-UDP yet.
+bit rate, an MTU and bounded queues, which can lose, duplicate, reorder and
+corrupt frames from a seeded generator. There is no connection handling, ICMP
+or UDP yet.
 
 ## Goal
 
