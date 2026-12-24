@@ -18,6 +18,7 @@ set(TCPSTACK_TESTS
   test_ipv4
   test_link
   test_mutation
+  test_pcap
   test_tcp_header
   test_event_queue
   test_time

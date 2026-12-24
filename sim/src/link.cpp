@@ -117,6 +117,7 @@ void Link::deliver(Direction& out, Frame frame, Instant on_time) {
         }
         ++out.stats.delivered;
         out.stats.bytes_delivered += frame.size();
+        if (const auto& tap = receiver(out).tap_) tap(events_.clock().now(), frame);
         out.arrived.push_back(std::move(frame));
         if (out.on_arrival) out.on_arrival();
     });
@@ -125,7 +126,9 @@ void Link::deliver(Direction& out, Frame frame, Instant on_time) {
 std::size_t Link::Endpoint::mtu() const { return link_.config_.mtu; }
 
 bool Link::Endpoint::transmit(std::span<const std::uint8_t> frame) {
-    return link_.send(*out_, frame);
+    if (!link_.send(*out_, frame)) return false;
+    if (tap_) tap_(link_.events_.clock().now(), frame);
+    return true;
 }
 
 std::optional<Frame> Link::Endpoint::receive() {

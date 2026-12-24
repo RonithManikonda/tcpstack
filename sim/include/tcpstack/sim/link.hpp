@@ -21,6 +21,7 @@
 #include <functional>
 #include <optional>
 #include <span>
+#include <utility>
 
 #include "tcpstack/net_device.hpp"
 #include "tcpstack/sim/event_queue.hpp"
@@ -124,6 +125,15 @@ public:
         // so the simulation can wake the stack attached here.
         void set_on_arrival(std::function<void()> callback);
 
+        // Shows every frame that passes this end, with the time, as tcpdump on
+        // this host would: frames it sends when transmit() accepts them, and
+        // frames that arrive when they join its receive queue, just before
+        // on_arrival. So a frame lost on the way is seen at the sending end only,
+        // and a corrupted one looks different at each end. The span is valid
+        // only during the call. An empty function removes the tap.
+        using Tap = std::function<void(Instant, std::span<const std::uint8_t>)>;
+        void set_tap(Tap tap) { tap_ = std::move(tap); }
+
         // Frames sent from here, and frames arriving here.
         const LinkStats& sent_stats() const { return out_->stats; }
         const LinkStats& received_stats() const { return in_->stats; }
@@ -135,6 +145,7 @@ public:
         Link& link_;
         Direction* out_;
         Direction* in_;
+        Tap tap_;
     };
 
     // `rng` is the simulation's generator, shared by everything random in it, and
@@ -163,6 +174,8 @@ private:
     bool send(Direction& out, std::span<const std::uint8_t> frame);
     // Draws one copy's fate and schedules its arrival, at `on_time` or later.
     void deliver(Direction& out, Frame frame, Instant on_time);
+    // The end that receives what goes in this direction.
+    Endpoint& receiver(const Direction& out) { return &out == &a_to_b_ ? b_ : a_; }
     // Like sim::chance, but an impairment that is off draws nothing.
     bool happens(double probability);
 
