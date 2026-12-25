@@ -65,6 +65,7 @@ add_library(tcpstack_sim STATIC
   sim/src/event_queue.cpp
   sim/src/link.cpp
   sim/src/pcap.cpp
+  sim/src/world.cpp
 )
 target_include_directories(tcpstack_sim PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/sim/include)
 target_link_libraries(tcpstack_sim PUBLIC tcpstack PRIVATE tcpstack_warnings)

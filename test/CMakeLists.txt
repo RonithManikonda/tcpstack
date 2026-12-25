@@ -22,6 +22,7 @@ set(TCPSTACK_TESTS
   test_tcp_header
   test_event_queue
   test_time
+  test_world
 )
 
 foreach(test ${TCPSTACK_TESTS})

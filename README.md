@@ -13,8 +13,9 @@ cache. Every parser is fuzzed. The simulator has its first pieces: a fake
 clock, a deterministic event queue, and a point-to-point link with latency, a
 bit rate, an MTU and bounded queues, which can lose, duplicate, reorder and
 corrupt frames from a seeded generator. Either end of a link can be captured to a
-pcap file that opens in Wireshark. There is no connection handling, ICMP or UDP
-yet.
+pcap file that opens in Wireshark. A `World` ties these to one seed and runs them
+until they go idle, reach a deadline or meet a condition. There is no connection
+handling, ICMP or UDP yet.
 
 ## Goal
 
