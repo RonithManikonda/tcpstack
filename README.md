@@ -17,6 +17,9 @@ pcap file that opens in Wireshark. A `World` ties these to one seed and runs the
 until they go idle, reach a deadline or meet a condition. There is no connection
 handling, ICMP or UDP yet.
 
+[docs/simulator.md](docs/simulator.md) explains how the simulator works, how to
+replay a failing seed and how to open its capture.
+
 ## Goal
 
 The stack is done when both of these hold:
