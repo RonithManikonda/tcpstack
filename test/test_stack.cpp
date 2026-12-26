@@ -409,11 +409,14 @@ TEST(StackSim, TwoStacksExchangePackets) {
     EXPECT_EQ(b.stack().stats().packets_received, 1u);
 
     // b learned a's address from the request, so it can send without asking.
+    // (a has also had one packet by now: b's complaint that it doesn't know the
+    // protocol.)
     const auto before = b.stack().stats().frames_sent;
+    EXPECT_EQ(a.stack().stats().unreachables_received, 1u);
     b.stack().send_ipv4(kIp, kExperiment, Bytes(100), world.now());
     b.pump();
     world.run_until_idle();
-    EXPECT_EQ(a.stack().stats().packets_received, 1u);
+    EXPECT_EQ(a.stack().stats().unknown_protocol, 1u);
     EXPECT_EQ(b.stack().stats().frames_sent, before + 1);
 }
 

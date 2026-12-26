@@ -21,6 +21,7 @@
 #include "tcpstack/bytes.hpp"
 #include "tcpstack/checksum.hpp"
 #include "tcpstack/ethernet.hpp"
+#include "tcpstack/icmp.hpp"
 #include "tcpstack/ipv4.hpp"
 #include "tcpstack/stack.hpp"
 #include "tcpstack/tcp_header.hpp"
@@ -34,6 +35,7 @@ using Bytes = std::span<const std::uint8_t>;
 struct Reached {
     bool arp = false;
     bool ipv4 = false;
+    bool icmp = false;
     bool tcp = false;
 };
 
@@ -108,6 +110,26 @@ inline const char* check_ipv4(Bytes data, std::optional<Ipv4Packet>* parsed = nu
     return nullptr;
 }
 
+inline const char* check_icmp(Bytes data, Reached* reached = nullptr) {
+    const auto result = parse_icmp(data);
+    if (!result) return nullptr;
+    if (reached) reached->icmp = true;
+    if (!inside(result.message.body, data)) return "icmp: body outside the input";
+
+    std::vector<std::uint8_t> buffer(data.size());
+    Writer out(buffer);
+    write_icmp(out, result.message);
+    if (!out.ok() || out.size() != data.size()) return "icmp: rebuilt message has another size";
+    // 0 and ffff mean the same in a one's complement checksum, so that field can
+    // differ. Everything else must not.
+    if (!same_bytes(out.written().first(2), data.first(2)) ||
+        !same_bytes(out.written().subspan(4), data.subspan(4))) {
+        return "icmp: rebuilt message differs";
+    }
+    if (!parse_icmp(out.written())) return "icmp: rebuilt message doesn't parse";
+    return nullptr;
+}
+
 inline const char* check_tcp_options(Bytes data) {
     TcpOptions options;
     if (parse_tcp_options(data, options) != TcpError::none) return nullptr;
@@ -155,8 +177,16 @@ inline const char* check_frame(Bytes data, Reached* reached = nullptr) {
 
     std::optional<Ipv4Packet> packet;
     if (const char* why = check_ipv4(frame->payload, &packet, reached)) return why;
-    if (!packet || packet->header.protocol != IpProtocol::tcp) return nullptr;
-    return check_tcp(packet->payload, packet->header.source, packet->header.destination, reached);
+    if (!packet) return nullptr;
+    const Ipv4Header& header = packet->header;
+    switch (header.protocol) {
+        case IpProtocol::icmp:
+            return check_icmp(packet->payload, reached);
+        case IpProtocol::tcp:
+            return check_tcp(packet->payload, header.source, header.destination, reached);
+        default:
+            return nullptr;
+    }
 }
 
 // Feeds one frame to a stack and looks at what it sends in return: only packets
@@ -213,6 +243,39 @@ inline void fix_tcp_checksum(std::span<std::uint8_t> segment, Ipv4Address source
     sum.add(segment);
     segment[16] = static_cast<std::uint8_t>(sum.value() >> 8);
     segment[17] = static_cast<std::uint8_t>(sum.value());
+}
+
+inline void fix_icmp_checksum(std::span<std::uint8_t> message) {
+    if (message.size() < IcmpMessage::kHeaderSize) return;
+    message[2] = message[3] = 0;
+    const std::uint16_t sum = internet_checksum(message);
+    message[2] = static_cast<std::uint8_t>(sum >> 8);
+    message[3] = static_cast<std::uint8_t>(sum);
+}
+
+// Both the IPv4 header's checksum and that of whatever the packet carries.
+inline void fix_packet_checksums(std::span<std::uint8_t> packet) {
+    fix_ipv4_checksum(packet);
+    if (packet.size() < Ipv4Header::kMinSize) return;
+    const std::size_t header_length = std::size_t{packet[0] & 0x0fu} * 4;
+    const std::size_t total_length = std::size_t{packet[2]} << 8 | packet[3];
+    if (header_length < Ipv4Header::kMinSize || header_length > total_length ||
+        total_length > packet.size()) {
+        return;
+    }
+    const auto payload = packet.subspan(header_length, total_length - header_length);
+    const Ipv4Address source(packet[12], packet[13], packet[14], packet[15]);
+    const Ipv4Address destination(packet[16], packet[17], packet[18], packet[19]);
+    switch (static_cast<IpProtocol>(packet[9])) {
+        case IpProtocol::icmp:
+            fix_icmp_checksum(payload);
+            break;
+        case IpProtocol::tcp:
+            fix_tcp_checksum(payload, source, destination);
+            break;
+        default:
+            break;
+    }
 }
 
 }  // namespace tcpstack::fuzz

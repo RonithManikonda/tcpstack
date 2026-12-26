@@ -82,6 +82,21 @@ Bytes data_frame() {
     return tcp_frame(header, options, data);
 }
 
+Bytes icmp_frame(IcmpType type) {
+    const Bytes data{'p', 'i', 'n', 'g', 1, 2, 3};  // odd, so the checksum has to pad
+    Bytes buffer(128);
+    Writer out(buffer);
+    write_ethernet(out, {kMacB, kMacA, EtherType::ipv4});
+    Ipv4Header ip;
+    ip.protocol = IpProtocol::icmp;
+    ip.source = kIpA;
+    ip.destination = kIpB;
+    write_ipv4(out, ip, IcmpMessage::kHeaderSize + data.size());
+    // ICMP's checksum must not include what comes before it in the buffer.
+    write_icmp(out, {type, 0, 7, 1, data});
+    return finish(std::move(buffer), out);
+}
+
 // IPv4 with a 4-byte option (IHL 6) carrying a UDP-numbered payload, which no
 // parser behind IPv4 handles yet.
 Bytes ipv4_options_frame() {
@@ -147,27 +162,16 @@ void mutate(Bytes& frame, std::mt19937_64& rng) {
 // Most mutations break a checksum and stop there. Repairing them on half the
 // inputs lets the rest reach the options parser and the round trips.
 void fix_checksums(Bytes& frame) {
-    if (frame.size() < EthernetHeader::kSize + Ipv4Header::kMinSize) return;
+    if (frame.size() < EthernetHeader::kSize) return;
     if (frame[12] != 0x08 || frame[13] != 0x00) return;
-    const auto ip = std::span(frame).subspan(EthernetHeader::kSize);
-    fuzz::fix_ipv4_checksum(ip);
-
-    const std::size_t header_length = std::size_t{ip[0] & 0x0fu} * 4;
-    const std::size_t total_length = std::size_t{ip[2]} << 8 | ip[3];
-    if (ip[9] != static_cast<std::uint8_t>(IpProtocol::tcp) || header_length < Ipv4Header::kMinSize ||
-        header_length > total_length || total_length > ip.size()) {
-        return;
-    }
-    const Ipv4Address source(ip[12], ip[13], ip[14], ip[15]);
-    const Ipv4Address destination(ip[16], ip[17], ip[18], ip[19]);
-    fuzz::fix_tcp_checksum(ip.subspan(header_length, total_length - header_length), source,
-                           destination);
+    fuzz::fix_packet_checksums(std::span(frame).subspan(EthernetHeader::kSize));
 }
 
 }  // namespace
 
 TEST(Mutation, SeedFramesPassEveryCheck) {
-    for (const Bytes& frame : {arp_frame(), syn_frame(), data_frame(), ipv4_options_frame()}) {
+    for (const Bytes& frame : {arp_frame(), syn_frame(), data_frame(), ipv4_options_frame(),
+                              icmp_frame(IcmpType::echo_request), icmp_frame(IcmpType::echo_reply)}) {
         fuzz::Reached reached;
         EXPECT_EQ(fuzz::check_frame(frame, &reached), nullptr) << hex_dump(frame);
         EXPECT_TRUE(reached.arp || reached.ipv4) << hex_dump(frame);
@@ -175,6 +179,8 @@ TEST(Mutation, SeedFramesPassEveryCheck) {
     fuzz::Reached reached;
     ASSERT_EQ(fuzz::check_frame(syn_frame(), &reached), nullptr);
     EXPECT_TRUE(reached.tcp);
+    ASSERT_EQ(fuzz::check_frame(icmp_frame(IcmpType::echo_request), &reached), nullptr);
+    EXPECT_TRUE(reached.icmp);
 }
 
 TEST(Mutation, MutatedFramesNeverBreakAParser) {
@@ -182,9 +188,10 @@ TEST(Mutation, MutatedFramesNeverBreakAParser) {
     SCOPED_TRACE(seed_message(seed));
     std::mt19937_64 rng(seed);
 
-    const std::vector<Bytes> seeds{arp_frame(), syn_frame(), data_frame(), ipv4_options_frame()};
+    const std::vector<Bytes> seeds{arp_frame(), syn_frame(), data_frame(), ipv4_options_frame(),
+                              icmp_frame(IcmpType::echo_request), icmp_frame(IcmpType::echo_reply)};
     constexpr int kRounds = 40000;
-    int arp = 0, ipv4 = 0, tcp = 0;
+    int arp = 0, ipv4 = 0, icmp = 0, tcp = 0;
     // One stack sees every frame, at the address most of them are sent to, so
     // whatever they do to its state adds up.
     Stack stack({.mac = kMacB, .ip = kIpB});
@@ -213,13 +220,17 @@ TEST(Mutation, MutatedFramesNeverBreakAParser) {
 
         arp += reached.arp;
         ipv4 += reached.ipv4;
+        icmp += reached.icmp;
         tcp += reached.tcp;
     }
     // The mutations are only useful if a good share still gets through each
     // layer; otherwise the deep code is never fed anything.
     EXPECT_GT(arp, kRounds / 50);
     EXPECT_GT(ipv4, kRounds / 10);
+    EXPECT_GT(icmp, kRounds / 20);
     EXPECT_GT(tcp, kRounds / 20);
+    // And some must get an answer out of the stack.
+    EXPECT_GT(stack.stats().echo_requests, static_cast<std::uint64_t>(kRounds / 100));
 }
 
 // The options area alone, from random bytes: every length, kind and truncation.

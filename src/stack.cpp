@@ -13,6 +13,9 @@ namespace {
 // Every host must be able to take a packet this small whole (RFC 791 §3.2).
 constexpr std::size_t kMinMtu = 68;
 
+// The largest ICMP error, IPv4 header included (RFC 1812 §4.3.2.3).
+constexpr std::size_t kMaxIcmpError = 576;
+
 constexpr std::uint32_t mask_of(std::uint8_t prefix_length) {
     // Shifting a 32-bit value by 32 is undefined, so /0 is its own case.
     return prefix_length == 0 ? 0 : 0xffffffffu << (32 - prefix_length);
@@ -29,7 +32,8 @@ constexpr bool names_one_host(Ipv4Address ip) {
 
 Stack::Stack(const StackConfig& config)
     : config_(config), netmask_(mask_of(std::min<std::uint8_t>(config.prefix_length, 32))),
-      arp_(config.arp) {
+      arp_(config.arp),
+      icmp_errors_(config.icmp_error_burst, config.icmp_error_interval) {
     auto require = [](bool ok, const char* what) {
         if (!ok) throw std::invalid_argument(what);
     };
@@ -119,7 +123,7 @@ void Stack::receive_arp(std::span<const std::uint8_t> payload, Instant now) {
     }
 }
 
-void Stack::receive_ipv4(const EthernetFrame& frame, Instant) {
+void Stack::receive_ipv4(const EthernetFrame& frame, Instant now) {
     const auto result = parse_ipv4(frame.payload);
     if (!result) {
         stats_.bad_ipv4.count(result.error);
@@ -138,8 +142,112 @@ void Stack::receive_ipv4(const EthernetFrame& frame, Instant) {
         return;
     }
     ++stats_.packets_received;
-    // No transport protocol exists yet.
-    ++stats_.unknown_protocol;
+    switch (header.protocol) {
+        case IpProtocol::icmp:
+            receive_icmp(result.packet, ours, now);
+            break;
+        default: {
+            ++stats_.unknown_protocol;
+            if (!ours) break;  // RFC 1122 §3.2.2: never an error about a broadcast
+            // The packet as it arrived, without the frame's padding.
+            const std::size_t size = Ipv4Header::kMinSize + result.packet.options.size() +
+                                     result.packet.payload.size();
+            send_unreachable(UnreachableCode::protocol, header.source, frame.payload.first(size),
+                             now);
+        }
+    }
+}
+
+void Stack::receive_icmp(const Ipv4Packet& packet, bool to_us, Instant now) {
+    const auto result = parse_icmp(packet.payload);
+    if (!result) {
+        ++stats_.bad_icmp;
+        return;
+    }
+    const IcmpMessage& message = result.message;
+    switch (message.type) {
+        case IcmpType::echo_request:
+            // A ping to everyone may be ignored (RFC 1122 §3.2.2.6), and should be:
+            // with a forged source it makes the whole subnet answer the victim.
+            if (!to_us || message.code != 0) break;
+            ++stats_.echo_requests;
+            // The same message back, with only the type changed.
+            send_icmp(packet.header.source,
+                      {IcmpType::echo_reply, 0, message.identifier, message.sequence, message.body},
+                      now);
+            return;
+        case IcmpType::echo_reply:
+            if (!to_us || message.code != 0) break;
+            receive_echo_reply(packet.header.source, message, now);
+            return;
+        case IcmpType::destination_unreachable:
+            // Nothing that could be told about it exists yet.
+            ++stats_.unreachables_received;
+            return;
+    }
+    // RFC 1122 §3.2.2: unknown types are dropped without a word.
+    ++stats_.ignored_icmp;
+}
+
+void Stack::receive_echo_reply(Ipv4Address source, const IcmpMessage& message, Instant now) {
+    const auto ping = std::ranges::find_if(pings_, [&](const SentPing& p) {
+        return p.destination == source && p.identifier == message.identifier &&
+               p.sequence == message.sequence;
+    });
+    if (ping == pings_.end()) {  // late, a duplicate, or never asked for
+        ++stats_.unmatched_pings;
+        return;
+    }
+    if (ping_replies_.size() >= config_.max_pings) ping_replies_.pop_front();
+    ping_replies_.push_back({source, message.identifier, message.sequence, now - ping->sent,
+                             {message.body.begin(), message.body.end()}});
+    pings_.erase(ping);
+}
+
+void Stack::send_unreachable(UnreachableCode code, Ipv4Address source,
+                             std::span<const std::uint8_t> raw, Instant now) {
+    if (!icmp_errors_.allow(now)) {
+        ++stats_.icmp_errors_limited;
+        return;
+    }
+    // Quote as much of the packet as fits. The sender needs at least its header
+    // and first 8 bytes to tell which of its packets this is about.
+    const std::size_t room = std::min(kMaxIcmpError, config_.mtu) - Ipv4Header::kMinSize -
+                             IcmpMessage::kHeaderSize;
+    const IcmpMessage message{IcmpType::destination_unreachable, static_cast<std::uint8_t>(code), 0,
+                              0, raw.first(std::min(raw.size(), room))};
+    if (send_icmp(source, message, now) == SendResult::ok) ++stats_.icmp_errors_sent;
+}
+
+SendResult Stack::send_icmp(Ipv4Address destination, const IcmpMessage& message, Instant now) {
+    std::vector<std::uint8_t> packet(IcmpMessage::kHeaderSize + message.body.size());
+    Writer out(packet);
+    write_icmp(out, message);
+    return send_ipv4(destination, IpProtocol::icmp, packet, now);
+}
+
+SendResult Stack::send_ping(Ipv4Address destination, std::uint16_t identifier,
+                            std::uint16_t sequence, std::span<const std::uint8_t> data,
+                            Instant now) {
+    // Whoever answered a broadcast would do so from an address that matches no ping.
+    if (is_broadcast(destination)) return SendResult::no_route;
+    const SendResult result =
+        send_icmp(destination, {IcmpType::echo_request, 0, identifier, sequence, data}, now);
+    if (result != SendResult::ok || config_.max_pings == 0) return result;
+
+    std::erase_if(pings_, [&](const SentPing& p) {
+        return p.destination == destination && p.identifier == identifier && p.sequence == sequence;
+    });
+    if (pings_.size() >= config_.max_pings) pings_.pop_front();
+    pings_.push_back({destination, identifier, sequence, now});
+    return result;
+}
+
+std::optional<PingReply> Stack::next_ping_reply() {
+    if (ping_replies_.empty()) return std::nullopt;
+    PingReply reply = std::move(ping_replies_.front());
+    ping_replies_.pop_front();
+    return reply;
 }
 
 void Stack::poll(Instant now) {

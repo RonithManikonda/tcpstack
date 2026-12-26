@@ -51,6 +51,7 @@ add_library(tcpstack STATIC
   src/checksum.cpp
   src/ethernet.cpp
   src/hex.cpp
+  src/icmp.cpp
   src/ipv4.cpp
   src/stack.cpp
   src/tcp_header.cpp

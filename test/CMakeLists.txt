@@ -14,11 +14,13 @@ set(TCPSTACK_TESTS
   test_clock
   test_ethernet
   test_hex
+  test_icmp
   test_impairments
   test_ipv4
   test_link
   test_mutation
   test_pcap
+  test_rate_limiter
   test_stack
   test_tcp_header
   test_event_queue

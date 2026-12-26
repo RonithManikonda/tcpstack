@@ -1,7 +1,7 @@
 // A conversation with a Stack: the input is cut into frames, and each goes in at
 // a later time than the one before. Every chunk starts with a control byte, the
 // milliseconds since the last frame, and a two-byte length. The control byte says
-// whether to fix the frame's addresses and checksum up, without which few inputs
+// whether to fix the frame's addresses and checksums up, without which few inputs
 // would get past the first checks, and whether the stack sends something first.
 #include <algorithm>
 #include <chrono>
@@ -38,7 +38,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
             // packet is. The writer does nothing if it doesn't fit.
             const std::size_t at = arp ? 24 : 16;
             if (packet.size() > at) Writer(packet.subspan(at)).u32(ip.value());
-            if (!arp) fuzz::fix_ipv4_checksum(packet);
+            if (!arp) fuzz::fix_packet_checksums(packet);
         }
         // To the gateway or to the neighbour the frame may be about.
         if ((control & 2) != 0) {

@@ -5,6 +5,7 @@
 set(TCPSTACK_FUZZERS
   fuzz_arp
   fuzz_frame
+  fuzz_icmp
   fuzz_ipv4
   fuzz_stack
   fuzz_tcp

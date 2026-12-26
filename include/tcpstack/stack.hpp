@@ -10,6 +10,7 @@
 // `now` must never go backwards from one call to the next.
 #pragma once
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -20,8 +21,10 @@
 #include "tcpstack/address.hpp"
 #include "tcpstack/arp.hpp"
 #include "tcpstack/ethernet.hpp"
+#include "tcpstack/icmp.hpp"
 #include "tcpstack/ipv4.hpp"
 #include "tcpstack/net_device.hpp"
+#include "tcpstack/rate_limiter.hpp"
 #include "tcpstack/time.hpp"
 
 namespace tcpstack {
@@ -39,6 +42,14 @@ struct StackConfig {
     // Frames waiting for next_frame(). When full, new ones are dropped.
     std::size_t transmit_limit = 256;
     ArpCacheConfig arp{};
+    // ICMP errors: this many at once, then one per interval. Without a limit, a
+    // flood of bad packets would have us send a flood of our own, perhaps to a
+    // victim whose address was forged as the source.
+    std::uint32_t icmp_error_burst = 10;
+    Duration icmp_error_interval = std::chrono::milliseconds(100);
+    // Pings waiting for an answer, and answers waiting for next_ping_reply().
+    // When full, the oldest is forgotten.
+    std::size_t max_pings = 32;
 };
 
 // What became of a packet handed to send_ipv4.
@@ -47,6 +58,15 @@ enum class SendResult : std::uint8_t {
     too_big,    // larger than the MTU. The stack doesn't send fragments.
     no_route,   // no next hop, or not an address this host can send to
     no_buffer,  // the transmit queue or the ARP waiting room is full
+};
+
+// An answer to send_ping.
+struct PingReply {
+    Ipv4Address source;
+    std::uint16_t identifier = 0;
+    std::uint16_t sequence = 0;
+    Duration round_trip{};
+    std::vector<std::uint8_t> data;  // as it came back; should be what was sent
 };
 
 // What came and went, and why anything was thrown away. A received frame is
@@ -65,6 +85,13 @@ struct StackStats {
     std::uint64_t bad_source = 0;         // an address no single remote host can have
     std::uint64_t not_our_ip = 0;
     std::uint64_t unknown_protocol = 0;
+    std::uint64_t bad_icmp = 0;
+    std::uint64_t ignored_icmp = 0;       // a type or code with no use here
+    std::uint64_t echo_requests = 0;      // received, and answered if there was room
+    std::uint64_t unmatched_pings = 0;    // answers to no ping still waiting
+    std::uint64_t unreachables_received = 0;
+    std::uint64_t icmp_errors_sent = 0;
+    std::uint64_t icmp_errors_limited = 0;  // not sent, because of the rate limit
     std::uint64_t transmit_queue_full = 0;  // frames of our own
 };
 
@@ -99,12 +126,30 @@ public:
     SendResult send_ipv4(Ipv4Address destination, IpProtocol protocol,
                          std::span<const std::uint8_t> payload, Instant now);
 
+    // Sends an ICMP echo request. `identifier` tells separate users of ping apart
+    // and `sequence` one ping from the next. Using a pair again for the same
+    // destination forgets the earlier ping. A broadcast address is no_route.
+    SendResult send_ping(Ipv4Address destination, std::uint16_t identifier, std::uint16_t sequence,
+                         std::span<const std::uint8_t> data, Instant now);
+    // The next answer, in order of arrival. A ping that gets none leaves no trace:
+    // how long to wait is up to the caller.
+    std::optional<PingReply> next_ping_reply();
+
     const StackStats& stats() const { return stats_; }
     const ArpCache& arp_cache() const { return arp_; }
 
 private:
     void receive_arp(std::span<const std::uint8_t> payload, Instant now);
     void receive_ipv4(const EthernetFrame& frame, Instant now);
+    // `to_us` is false for a packet that was broadcast.
+    void receive_icmp(const Ipv4Packet& packet, bool to_us, Instant now);
+    void receive_echo_reply(Ipv4Address source, const IcmpMessage& message, Instant now);
+
+    // Tells the sender of `raw`, a whole IPv4 packet that was addressed to this
+    // host alone, that nothing here takes it.
+    void send_unreachable(UnreachableCode code, Ipv4Address source,
+                          std::span<const std::uint8_t> raw, Instant now);
+    SendResult send_icmp(Ipv4Address destination, const IcmpMessage& message, Instant now);
 
     // On this interface's own subnet, so reachable without the gateway.
     bool on_link(Ipv4Address ip) const;
@@ -117,11 +162,21 @@ private:
     void send_arp_request(Ipv4Address ip);
     void send_released(MacAddress mac, const std::vector<ArpCache::Packet>& packets);
 
+    struct SentPing {
+        Ipv4Address destination;
+        std::uint16_t identifier;
+        std::uint16_t sequence;
+        Instant sent;
+    };
+
     StackConfig config_;
     std::uint32_t netmask_;
     ArpCache arp_;
     std::deque<Frame> transmit_queue_;
     std::uint16_t next_identification_ = 0;
+    RateLimiter icmp_errors_;
+    std::deque<SentPing> pings_;
+    std::deque<PingReply> ping_replies_;
     StackStats stats_;
 };
 
