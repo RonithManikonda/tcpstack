@@ -22,6 +22,7 @@
 #include "tcpstack/checksum.hpp"
 #include "tcpstack/ethernet.hpp"
 #include "tcpstack/ipv4.hpp"
+#include "tcpstack/stack.hpp"
 #include "tcpstack/tcp_header.hpp"
 
 namespace tcpstack::fuzz {
@@ -156,6 +157,35 @@ inline const char* check_frame(Bytes data, Reached* reached = nullptr) {
     if (const char* why = check_ipv4(frame->payload, &packet, reached)) return why;
     if (!packet || packet->header.protocol != IpProtocol::tcp) return nullptr;
     return check_tcp(packet->payload, packet->header.source, packet->header.destination, reached);
+}
+
+// Feeds one frame to a stack and looks at what it sends in return: only packets
+// any parser would accept, from its own addresses, no longer than the MTU. A
+// frame can set off one answer, plus whatever was waiting for ARP.
+inline const char* check_stack(Stack& stack, Bytes data, Instant now) {
+    const StackConfig& config = stack.config();
+    const std::uint64_t sent_before = stack.stats().frames_sent;
+    stack.receive(data, now);
+    if (stack.stats().frames_sent - sent_before > 1 + config.arp.max_packets_per_address) {
+        return "stack: too many answers";
+    }
+    while (const auto frame = stack.next_frame()) {
+        if (frame->size() > EthernetHeader::kSize + config.mtu) return "stack: frame over the MTU";
+        const auto ethernet = parse_ethernet(*frame);
+        if (!ethernet || ethernet->header.source != config.mac) return "stack: bad Ethernet header";
+        if (ethernet->header.type == EtherType::arp) {
+            const auto arp = parse_arp(ethernet->payload);
+            if (!arp || arp->sender_ip != config.ip || arp->sender_mac != config.mac) {
+                return "stack: bad ARP packet";
+            }
+        } else {
+            const auto ip = parse_ipv4(ethernet->payload);
+            if (!ip || ip.packet.header.source != config.ip) return "stack: bad IPv4 packet";
+        }
+        if (const char* why = check_frame(*frame)) return why;
+    }
+    if (stack.arp_cache().size() > config.arp.capacity) return "stack: ARP cache over its limit";
+    return nullptr;
 }
 
 // Fuzzers and random mutations almost never produce a valid checksum, so

@@ -73,6 +73,13 @@ public:
 
     constexpr std::uint32_t value() const { return value_; }
 
+    constexpr bool is_unspecified() const { return value_ == 0; }
+    constexpr bool is_loopback() const { return value_ >> 24 == 127; }
+    constexpr bool is_multicast() const { return value_ >> 28 == 0xe; }  // 224.0.0.0/4
+    // 255.255.255.255. A subnet's own broadcast address depends on its prefix,
+    // which only the interface knows.
+    constexpr bool is_limited_broadcast() const { return value_ == 0xffffffff; }
+
     std::string to_string() const;
 
     constexpr auto operator<=>(const Ipv4Address&) const = default;

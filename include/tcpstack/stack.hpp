@@ -1,0 +1,128 @@
+// The stack itself: one host with one Ethernet interface.
+//
+// It does no I/O and reads no clock. Whoever drives it does four things:
+//
+//     stack.receive(frame, now);          // for each frame that arrives
+//     stack.poll(now);                    // when next_deadline() has come
+//     while (auto f = stack.next_frame()) device.transmit(*f);  // after any call
+//     sleep until stack.next_deadline(), or until a frame arrives
+//
+// `now` must never go backwards from one call to the next.
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <deque>
+#include <optional>
+#include <span>
+#include <vector>
+
+#include "tcpstack/address.hpp"
+#include "tcpstack/arp.hpp"
+#include "tcpstack/ethernet.hpp"
+#include "tcpstack/ipv4.hpp"
+#include "tcpstack/net_device.hpp"
+#include "tcpstack/time.hpp"
+
+namespace tcpstack {
+
+struct StackConfig {
+    MacAddress mac{};
+    Ipv4Address ip{};
+    // The netmask, as the number of leading one bits: 24 is 255.255.255.0.
+    // Written this way, a mask with holes in it can't be expressed.
+    std::uint8_t prefix_length = 24;
+    // Where packets for other networks go. 0.0.0.0 means there is no gateway.
+    Ipv4Address gateway{};
+    // The largest IP packet the interface sends.
+    std::size_t mtu = NetDevice::kDefaultMtu;
+    // Frames waiting for next_frame(). When full, new ones are dropped.
+    std::size_t transmit_limit = 256;
+    ArpCacheConfig arp{};
+};
+
+// What became of a packet handed to send_ipv4.
+enum class SendResult : std::uint8_t {
+    ok,         // sent, or waiting for its next hop's MAC address
+    too_big,    // larger than the MTU. The stack doesn't send fragments.
+    no_route,   // no next hop, or not an address this host can send to
+    no_buffer,  // the transmit queue or the ARP waiting room is full
+};
+
+// What came and went, and why anything was thrown away. A received frame is
+// counted under at most one reason.
+struct StackStats {
+    std::uint64_t frames_received = 0;
+    std::uint64_t frames_sent = 0;       // put in the transmit queue
+    std::uint64_t packets_received = 0;  // IPv4 packets that passed every check
+
+    std::uint64_t bad_ethernet = 0;       // cut short, or a group address as source
+    std::uint64_t not_our_mac = 0;
+    std::uint64_t unknown_ethertype = 0;
+    std::uint64_t bad_arp = 0;
+    std::uint64_t arp_conflicts = 0;      // another host claims our IP address
+    Ipv4DropCounts bad_ipv4;
+    std::uint64_t bad_source = 0;         // an address no single remote host can have
+    std::uint64_t not_our_ip = 0;
+    std::uint64_t unknown_protocol = 0;
+    std::uint64_t transmit_queue_full = 0;  // frames of our own
+};
+
+class Stack {
+public:
+    // Throws std::invalid_argument if the config can't describe a host: a MAC or
+    // IP address that isn't a single host's, a prefix over 32, a gateway outside
+    // the subnet, an MTU outside 68 to 65535 (68 is RFC 791's minimum), or an ARP
+    // interval that isn't positive. Nothing after construction throws on account
+    // of what the network sends.
+    explicit Stack(const StackConfig& config);
+
+    const StackConfig& config() const { return config_; }
+
+    // Takes one Ethernet frame. Whatever is wrong with it, the worst that
+    // happens is that it is dropped and counted.
+    void receive(std::span<const std::uint8_t> frame, Instant now);
+
+    // Does whatever is due by `now`. Calling it early or late is harmless.
+    // Afterwards next_deadline() is later than `now`.
+    void poll(Instant now);
+
+    // When poll next has something to do; nullopt if only a frame or a call can
+    // cause anything. It can change with every other call.
+    std::optional<Instant> next_deadline() const;
+
+    // The next frame to put on the wire, oldest first.
+    std::optional<Frame> next_frame();
+
+    // Sends one packet from this host. If the next hop's MAC address isn't known
+    // it waits for ARP, and `ok` says nothing about whether that succeeds.
+    SendResult send_ipv4(Ipv4Address destination, IpProtocol protocol,
+                         std::span<const std::uint8_t> payload, Instant now);
+
+    const StackStats& stats() const { return stats_; }
+    const ArpCache& arp_cache() const { return arp_; }
+
+private:
+    void receive_arp(std::span<const std::uint8_t> payload, Instant now);
+    void receive_ipv4(const EthernetFrame& frame, Instant now);
+
+    // On this interface's own subnet, so reachable without the gateway.
+    bool on_link(Ipv4Address ip) const;
+    // The limited broadcast address, or this subnet's.
+    bool is_broadcast(Ipv4Address ip) const;
+    // Whether `ip` can be the address of one host other than this one.
+    bool is_other_host(Ipv4Address ip) const;
+
+    bool transmit(MacAddress destination, EtherType type, std::span<const std::uint8_t> payload);
+    void send_arp_request(Ipv4Address ip);
+    void send_released(MacAddress mac, const std::vector<ArpCache::Packet>& packets);
+
+    StackConfig config_;
+    std::uint32_t netmask_;
+    ArpCache arp_;
+    std::deque<Frame> transmit_queue_;
+    std::uint16_t next_identification_ = 0;
+    StackStats stats_;
+};
+
+}  // namespace tcpstack

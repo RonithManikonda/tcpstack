@@ -52,6 +52,7 @@ add_library(tcpstack STATIC
   src/ethernet.cpp
   src/hex.cpp
   src/ipv4.cpp
+  src/stack.cpp
   src/tcp_header.cpp
   src/time.cpp
 )
@@ -65,6 +66,7 @@ add_library(tcpstack_sim STATIC
   sim/src/event_queue.cpp
   sim/src/link.cpp
   sim/src/pcap.cpp
+  sim/src/stack_host.cpp
   sim/src/world.cpp
 )
 target_include_directories(tcpstack_sim PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/sim/include)

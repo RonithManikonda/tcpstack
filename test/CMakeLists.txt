@@ -19,6 +19,7 @@ set(TCPSTACK_TESTS
   test_link
   test_mutation
   test_pcap
+  test_stack
   test_tcp_header
   test_event_queue
   test_time

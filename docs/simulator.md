@@ -11,8 +11,8 @@ that goes wrong.
 The protocol code never opens a socket, reads a clock, starts a thread or asks
 the system for a random number. Time, frames and secrets are passed in. The
 design for the whole stack is: give it a frame and the current time, get back
-frames to send and the time it next wants to be called. The parsers and the ARP
-cache already work this way. The layers above them are not written yet.
+frames to send and the time it next wants to be called. `Stack` has exactly that
+interface: `receive`, `next_frame`, `poll` and `next_deadline`.
 
 That buys three things:
 
@@ -36,6 +36,7 @@ tests that is the simulator.
 | `EventQueue` | Callbacks waiting for their time, earliest first. |
 | `Rng` | The one random generator. |
 | `Link` | A cable between two `NetDevice`s, with latency, a bit rate, an MTU and bounded queues. Each direction can lose, duplicate, reorder and corrupt frames. |
+| `StackHost` | Drives one `Stack` from one end of a link: passes frames both ways and calls `poll` when its deadline comes. |
 | `PcapWriter` | Saves the frames seen at one end of a link to a file. |
 
 A run is a loop: take the earliest event, move the clock to its time, call it.

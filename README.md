@@ -14,8 +14,12 @@ clock, a deterministic event queue, and a point-to-point link with latency, a
 bit rate, an MTU and bounded queues, which can lose, duplicate, reorder and
 corrupt frames from a seeded generator. Either end of a link can be captured to a
 pcap file that opens in Wireshark. A `World` ties these to one seed and runs them
-until they go idle, reach a deadline or meet a condition. There is no connection
-handling, ICMP or UDP yet.
+until they go idle, reach a deadline or meet a condition.
+
+On top of these there is now a `Stack`: one host with one interface. It answers
+and sends ARP requests, picks the next hop, checks incoming IPv4 packets and tells
+its driver when it next needs to be called. Two of them can exchange raw IPv4
+packets in the simulator. There is no ICMP, UDP or connection handling yet.
 
 [docs/simulator.md](docs/simulator.md) explains how the simulator works, how to
 replay a failing seed and how to open its capture.

@@ -93,7 +93,7 @@ ArpCache::HoldResult ArpCache::hold(Ipv4Address ip, std::span<const std::uint8_t
             ++stats_.pending_overflow;
             return HoldResult::dropped;
         }
-        it = pending_.emplace(ip, Pending{now, {}}).first;
+        it = pending_.emplace(ip, Pending{now, now, {}}).first;
         result = HoldResult::first;
     }
 
@@ -113,6 +113,28 @@ void ArpCache::expire(Instant now) {
         stats_.pending_timed_out += kv.second.packets.size();
         return true;
     });
+}
+
+std::vector<Ipv4Address> ArpCache::take_repeats(Instant now) {
+    std::vector<Ipv4Address> out;
+    for (auto& [ip, pending] : pending_) {
+        if (now - pending.last_request < config_.request_interval) continue;
+        pending.last_request = now;
+        out.push_back(ip);
+    }
+    // The requests go out in this order, so it can't be the hash map's.
+    std::ranges::sort(out);
+    return out;
+}
+
+std::optional<Instant> ArpCache::next_deadline() const {
+    std::optional<Instant> next;
+    for (const auto& [ip, pending] : pending_) {
+        const Instant due = std::min(pending.started + config_.resolve_timeout,
+                                     pending.last_request + config_.request_interval);
+        if (!next || due < *next) next = due;
+    }
+    return next;
 }
 
 void ArpCache::store(Ipv4Address ip, MacAddress mac, Instant now) {

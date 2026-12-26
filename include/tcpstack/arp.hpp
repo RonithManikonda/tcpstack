@@ -55,6 +55,9 @@ struct ArpCacheConfig {
     // Addresses being resolved at once, and packets held per address.
     std::size_t max_pending_addresses = 16;
     std::size_t max_packets_per_address = 4;
+    // How often to repeat an unanswered request. RFC 1122 §2.3.2.1 recommends at
+    // most one per second per destination.
+    Duration request_interval = std::chrono::seconds(1);
     // After this long without an answer, the held packets are dropped.
     Duration resolve_timeout = std::chrono::seconds(3);
 };
@@ -97,6 +100,20 @@ public:
     // §2.3.2.2 asks to keep at least the latest one.
     HoldResult hold(Ipv4Address ip, std::span<const std::uint8_t> packet, Instant now);
 
+    // Whether packets are waiting for this address, so an answer is expected.
+    bool resolving(Ipv4Address ip) const { return pending_.contains(ip); }
+
+    // Addresses whose last request has gone unanswered for request_interval, in
+    // ascending order. Counts as asking again: the caller sends the requests.
+    // Call expire first, or an address that has run out of time is asked for
+    // once more.
+    std::vector<Ipv4Address> take_repeats(Instant now);
+
+    // When expire or take_repeats next has something to do about an unanswered
+    // address, or nullopt if none is waiting. Expired entries don't count: lookup
+    // ignores them, so nothing has to happen on time.
+    std::optional<Instant> next_deadline() const;
+
     // Removes expired entries and gives up on resolutions that timed out.
     // Lookups already ignore expired entries; this frees their memory.
     void expire(Instant now);
@@ -112,6 +129,7 @@ private:
     };
     struct Pending {
         Instant started;
+        Instant last_request;
         std::deque<Packet> packets;
     };
 

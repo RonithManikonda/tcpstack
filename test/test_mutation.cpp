@@ -4,6 +4,7 @@
 // replayed from its seed like any other random test.
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -184,6 +185,10 @@ TEST(Mutation, MutatedFramesNeverBreakAParser) {
     const std::vector<Bytes> seeds{arp_frame(), syn_frame(), data_frame(), ipv4_options_frame()};
     constexpr int kRounds = 40000;
     int arp = 0, ipv4 = 0, tcp = 0;
+    // One stack sees every frame, at the address most of them are sent to, so
+    // whatever they do to its state adds up.
+    Stack stack({.mac = kMacB, .ip = kIpB});
+    Instant now;
     for (int round = 0; round < kRounds; ++round) {
         Bytes frame = seeds[rng() % seeds.size()];
         mutate(frame, rng);
@@ -198,6 +203,14 @@ TEST(Mutation, MutatedFramesNeverBreakAParser) {
         fuzz::Reached reached;
         const char* why = fuzz::check_frame(input, &reached);
         ASSERT_EQ(why, nullptr) << "round " << round << ": " << why << "\n" << hex_dump(frame);
+        now += std::chrono::milliseconds(rng() % 100);
+        if (rng() % 8 == 0) stack.send_ipv4(kIpA, IpProtocol::udp, {}, now);
+        why = fuzz::check_stack(stack, input, now);
+        ASSERT_EQ(why, nullptr) << "round " << round << ": " << why << "\n" << hex_dump(frame);
+        stack.poll(now);
+        const auto next = stack.next_deadline();
+        ASSERT_TRUE(!next || *next > now) << "round " << round;
+
         arp += reached.arp;
         ipv4 += reached.ipv4;
         tcp += reached.tcp;
