@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <iterator>
+#include <utility>
 
 namespace tcpstack {
 namespace {
@@ -119,9 +120,12 @@ void ArpCache::store(Ipv4Address ip, MacAddress mac, Instant now) {
     const auto it = entries_.find(ip);
     if (it == entries_.end() && entries_.size() >= config_.capacity) {
         // Everything was learned with the same lifetime, so the entry closest to
-        // expiry is also the one least recently confirmed.
-        const auto victim = std::ranges::min_element(
-            entries_, {}, [](const auto& kv) { return kv.second.expires; });
+        // expiry is also the one least recently confirmed. Entries learned at the
+        // same instant tie, and then the lowest address goes: the map's own order
+        // depends on the standard library, and a simulated run must not.
+        const auto victim = std::ranges::min_element(entries_, {}, [](const auto& kv) {
+            return std::pair(kv.second.expires, kv.first);
+        });
         // An entry that already expired isn't a real loss.
         if (victim->second.expires > now) ++stats_.evicted;
         entries_.erase(victim);

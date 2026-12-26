@@ -45,7 +45,8 @@ void write_arp(Writer& out, const ArpPacket& packet);
 
 // What the cache keeps, and for how long. Every limit is a hard bound.
 struct ArpCacheConfig {
-    // Resolved entries. When full, the entry closest to expiry makes room.
+    // Resolved entries. When full, the entry closest to expiry makes room,
+    // or the lowest address if several expire together.
     std::size_t capacity = 64;
     // How long an answer is trusted. RFC 1122 §2.3.2.1 asks for a timeout so a
     // neighbour that changed its MAC is eventually noticed; it gives no number.

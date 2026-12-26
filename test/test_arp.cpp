@@ -176,6 +176,27 @@ TEST(ArpCache, FullCacheEvictsTheEntryClosestToExpiry) {
     EXPECT_EQ(cache.stats().evicted, 1u);
 }
 
+// Neighbours learned at the same instant are equally close to expiry. Which one
+// goes must not depend on the order they were learned in or on the hash table,
+// or the same seed could play out differently on another standard library.
+TEST(ArpCache, EvictionTiesGoToTheLowestAddress) {
+    constexpr std::uint32_t kCount = 16;
+    for (const bool ascending : {true, false}) {
+        SCOPED_TRACE(ascending ? "learned in ascending order" : "learned in descending order");
+        ArpCache cache({.capacity = kCount, .lifetime = 10s});
+        for (std::uint32_t i = 0; i < kCount; ++i) {
+            cache.insert(nth_ip(ascending ? i : kCount - 1 - i), kMac, at(0ms));
+        }
+        for (std::uint32_t i = 0; i < kCount; ++i) {
+            ASSERT_EQ(cache.lookup(nth_ip(i), at(1ms)), kMac) << i;
+            cache.insert(nth_ip(100 + i), kMac, at(1ms));
+            ASSERT_EQ(cache.lookup(nth_ip(i), at(1ms)), std::nullopt) << i;
+            ASSERT_EQ(cache.size(), kCount);
+        }
+        EXPECT_EQ(cache.stats().evicted, kCount);
+    }
+}
+
 TEST(ArpCache, ReplacingAnExpiredEntryIsNotCountedAsEviction) {
     ArpCache cache({.capacity = 1, .lifetime = 10s});
     cache.insert(nth_ip(1), kMac, at(0ms));
