@@ -25,6 +25,7 @@
 #include "tcpstack/ipv4.hpp"
 #include "tcpstack/stack.hpp"
 #include "tcpstack/tcp_header.hpp"
+#include "tcpstack/udp.hpp"
 
 namespace tcpstack::fuzz {
 
@@ -37,6 +38,7 @@ struct Reached {
     bool ipv4 = false;
     bool icmp = false;
     bool tcp = false;
+    bool udp = false;
 };
 
 inline bool inside(Bytes part, Bytes whole) {
@@ -127,6 +129,12 @@ inline const char* check_icmp(Bytes data, Reached* reached = nullptr) {
         return "icmp: rebuilt message differs";
     }
     if (!parse_icmp(out.written())) return "icmp: rebuilt message doesn't parse";
+
+    // Whatever the type says, the body might be a quoted packet.
+    if (const auto quote = parse_icmp_quote(result.message.body)) {
+        if (!inside(quote->payload, data)) return "icmp: quoted payload outside the input";
+        if (quote->payload.size() < 8) return "icmp: quote accepted without room for ports";
+    }
     return nullptr;
 }
 
@@ -166,6 +174,29 @@ inline const char* check_tcp(Bytes data, Ipv4Address source, Ipv4Address destina
     return nullptr;
 }
 
+inline const char* check_udp(Bytes data, Ipv4Address source, Ipv4Address destination,
+                             Reached* reached = nullptr) {
+    const auto result = parse_udp(data, source, destination);
+    if (!result) return nullptr;
+    if (reached) reached->udp = true;
+    const auto& packet = result.packet;
+    if (!inside(packet.payload, data)) return "udp: payload outside the input";
+
+    std::vector<std::uint8_t> buffer(UdpPacket::kHeaderSize + packet.payload.size());
+    Writer out(buffer);
+    write_udp(out, packet, source, destination);
+    if (!out.ok()) return "udp: packet can't be rebuilt";
+    if (buffer[6] == 0 && buffer[7] == 0) return "udp: sent without a checksum";
+    const auto again = parse_udp(out.written(), source, destination);
+    if (!again) return "udp: rebuilt packet doesn't parse";
+    if (again.packet.source_port != packet.source_port ||
+        again.packet.destination_port != packet.destination_port ||
+        !same_bytes(again.packet.payload, packet.payload)) {
+        return "udp: rebuilt packet differs";
+    }
+    return nullptr;
+}
+
 // A whole frame, layer by layer, as the stack will take it apart.
 inline const char* check_frame(Bytes data, Reached* reached = nullptr) {
     std::optional<EthernetFrame> frame;
@@ -184,6 +215,8 @@ inline const char* check_frame(Bytes data, Reached* reached = nullptr) {
             return check_icmp(packet->payload, reached);
         case IpProtocol::tcp:
             return check_tcp(packet->payload, header.source, header.destination, reached);
+        case IpProtocol::udp:
+            return check_udp(packet->payload, header.source, header.destination, reached);
         default:
             return nullptr;
     }
@@ -245,6 +278,20 @@ inline void fix_tcp_checksum(std::span<std::uint8_t> segment, Ipv4Address source
     segment[17] = static_cast<std::uint8_t>(sum.value());
 }
 
+// `data` starts at the UDP header. Only as much as its length field says is summed.
+inline void fix_udp_checksum(std::span<std::uint8_t> data, Ipv4Address source,
+                             Ipv4Address destination) {
+    if (data.size() < UdpPacket::kHeaderSize) return;
+    const std::size_t length = std::size_t{data[4]} << 8 | data[5];
+    if (length < UdpPacket::kHeaderSize || length > data.size()) return;
+    data[6] = data[7] = 0;
+    auto sum = pseudo_header_checksum(source, destination, static_cast<std::uint8_t>(IpProtocol::udp),
+                                      static_cast<std::uint16_t>(length));
+    sum.add(data.first(length));
+    data[6] = static_cast<std::uint8_t>(sum.value() >> 8);
+    data[7] = static_cast<std::uint8_t>(sum.value());
+}
+
 inline void fix_icmp_checksum(std::span<std::uint8_t> message) {
     if (message.size() < IcmpMessage::kHeaderSize) return;
     message[2] = message[3] = 0;
@@ -272,6 +319,9 @@ inline void fix_packet_checksums(std::span<std::uint8_t> packet) {
             break;
         case IpProtocol::tcp:
             fix_tcp_checksum(payload, source, destination);
+            break;
+        case IpProtocol::udp:
+            fix_udp_checksum(payload, source, destination);
             break;
         default:
             break;

@@ -19,6 +19,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     const MacAddress mac({0x02, 0, 0, 0, 0, 0x02});
     const Ipv4Address ip(10, 0, 0, 2);
     Stack stack({.mac = mac, .ip = ip, .gateway = Ipv4Address(10, 0, 0, 1)});
+    stack.udp_bind(53);
     Instant now;
 
     Reader in(std::span(data, size));

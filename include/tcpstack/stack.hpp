@@ -26,6 +26,7 @@
 #include "tcpstack/net_device.hpp"
 #include "tcpstack/rate_limiter.hpp"
 #include "tcpstack/time.hpp"
+#include "tcpstack/udp.hpp"
 
 namespace tcpstack {
 
@@ -50,14 +51,16 @@ struct StackConfig {
     // Pings waiting for an answer, and answers waiting for next_ping_reply().
     // When full, the oldest is forgotten.
     std::size_t max_pings = 32;
+    UdpConfig udp{};
 };
 
-// What became of a packet handed to send_ipv4.
+// What became of a packet the stack was asked to send.
 enum class SendResult : std::uint8_t {
     ok,         // sent, or waiting for its next hop's MAC address
     too_big,    // larger than the MTU. The stack doesn't send fragments.
     no_route,   // no next hop, or not an address this host can send to
     no_buffer,  // the transmit queue or the ARP waiting room is full
+    bad_port,   // sent from a UDP port that isn't bound, or to port 0
 };
 
 // An answer to send_ping.
@@ -90,6 +93,9 @@ struct StackStats {
     std::uint64_t echo_requests = 0;      // received, and answered if there was room
     std::uint64_t unmatched_pings = 0;    // answers to no ping still waiting
     std::uint64_t unreachables_received = 0;
+    std::uint64_t bad_udp = 0;
+    std::uint64_t udp_no_port = 0;
+    std::uint64_t udp_queue_full = 0;     // the application isn't reading fast enough
     std::uint64_t icmp_errors_sent = 0;
     std::uint64_t icmp_errors_limited = 0;  // not sent, because of the rate limit
     std::uint64_t transmit_queue_full = 0;  // frames of our own
@@ -135,6 +141,25 @@ public:
     // how long to wait is up to the caller.
     std::optional<PingReply> next_ping_reply();
 
+    // Opens a UDP port and returns its number. With port 0 the stack picks a free
+    // one. nullopt if the port is taken or too many are open.
+    std::optional<std::uint16_t> udp_bind(std::uint16_t port) { return udp_.bind(port); }
+    // Closes it, dropping any datagrams not read yet.
+    bool udp_close(std::uint16_t port) { return udp_.close(port); }
+
+    // Sends one datagram from a bound port. It has to fit in one packet: MTU - 28
+    // bytes. A broadcast address is allowed.
+    SendResult udp_send_to(std::uint16_t port, Ipv4Address destination,
+                           std::uint16_t destination_port, std::span<const std::uint8_t> data,
+                           Instant now);
+    // The oldest datagram waiting on a bound port.
+    std::optional<UdpDatagram> udp_receive_from(std::uint16_t port) { return udp_.receive(port); }
+    // The latest "destination unreachable" about something sent from this port, once.
+    // Anyone can forge one, so it is a reason to stop waiting, not proof.
+    std::optional<UdpUnreachable> udp_take_error(std::uint16_t port) {
+        return udp_.take_error(port);
+    }
+
     const StackStats& stats() const { return stats_; }
     const ArpCache& arp_cache() const { return arp_; }
 
@@ -144,6 +169,11 @@ private:
     // `to_us` is false for a packet that was broadcast.
     void receive_icmp(const Ipv4Packet& packet, bool to_us, Instant now);
     void receive_echo_reply(Ipv4Address source, const IcmpMessage& message, Instant now);
+
+    void receive_unreachable(const IcmpMessage& message);
+    // `raw` is the whole IPv4 packet, for quoting in an ICMP error.
+    void receive_udp(const Ipv4Packet& packet, bool to_us, std::span<const std::uint8_t> raw,
+                     Instant now);
 
     // Tells the sender of `raw`, a whole IPv4 packet that was addressed to this
     // host alone, that nothing here takes it.
@@ -177,6 +207,7 @@ private:
     RateLimiter icmp_errors_;
     std::deque<SentPing> pings_;
     std::deque<PingReply> ping_replies_;
+    UdpPorts udp_;
     StackStats stats_;
 };
 

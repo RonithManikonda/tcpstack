@@ -9,6 +9,7 @@ set(TCPSTACK_FUZZERS
   fuzz_ipv4
   fuzz_stack
   fuzz_tcp
+  fuzz_udp
 )
 
 foreach(fuzzer ${TCPSTACK_FUZZERS})

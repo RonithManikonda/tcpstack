@@ -56,6 +56,7 @@ add_library(tcpstack STATIC
   src/stack.cpp
   src/tcp_header.cpp
   src/time.cpp
+  src/udp.cpp
 )
 target_include_directories(tcpstack PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_compile_features(tcpstack PUBLIC cxx_std_20)

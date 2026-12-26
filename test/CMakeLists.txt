@@ -25,6 +25,7 @@ set(TCPSTACK_TESTS
   test_tcp_header
   test_event_queue
   test_time
+  test_udp
   test_world
 )
 

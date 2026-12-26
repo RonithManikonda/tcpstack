@@ -4,9 +4,12 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 
+#include "tcpstack/address.hpp"
 #include "tcpstack/bytes.hpp"
+#include "tcpstack/ipv4.hpp"
 
 namespace tcpstack {
 
@@ -53,6 +56,21 @@ struct IcmpParseResult {
 // `packet` is the IPv4 payload. ICMP has no length field of its own, so all of it
 // is the message.
 IcmpParseResult parse_icmp(std::span<const std::uint8_t> packet);
+
+// The start of the packet that an ICMP error is about, taken from its body.
+struct IcmpQuote {
+    IpProtocol protocol{};
+    Ipv4Address source;  // whoever sent the packet, so normally this host
+    Ipv4Address destination;
+    // At least 8 bytes, which is where UDP and TCP have their ports.
+    std::span<const std::uint8_t> payload;
+};
+
+// parse_ipv4 won't do for this: a quote is cut short, so its total length points
+// past its end. Returns nullopt if it isn't IPv4, is a later fragment (which has no
+// ports), or holds less than the header and 8 bytes that every error must quote.
+// The checksum isn't checked: the ICMP one covers the quote already.
+std::optional<IcmpQuote> parse_icmp_quote(std::span<const std::uint8_t> body);
 
 // Writes the header and body with the checksum filled in.
 void write_icmp(Writer& out, const IcmpMessage& message);

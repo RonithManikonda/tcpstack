@@ -33,7 +33,8 @@ constexpr bool names_one_host(Ipv4Address ip) {
 Stack::Stack(const StackConfig& config)
     : config_(config), netmask_(mask_of(std::min<std::uint8_t>(config.prefix_length, 32))),
       arp_(config.arp),
-      icmp_errors_(config.icmp_error_burst, config.icmp_error_interval) {
+      icmp_errors_(config.icmp_error_burst, config.icmp_error_interval),
+      udp_(config.udp) {
     auto require = [](bool ok, const char* what) {
         if (!ok) throw std::invalid_argument(what);
     };
@@ -142,19 +143,20 @@ void Stack::receive_ipv4(const EthernetFrame& frame, Instant now) {
         return;
     }
     ++stats_.packets_received;
+    // The packet as it arrived, without the frame's padding.
+    const auto raw = frame.payload.first(Ipv4Header::kMinSize + result.packet.options.size() +
+                                         result.packet.payload.size());
     switch (header.protocol) {
         case IpProtocol::icmp:
             receive_icmp(result.packet, ours, now);
             break;
-        default: {
+        case IpProtocol::udp:
+            receive_udp(result.packet, ours, raw, now);
+            break;
+        default:
             ++stats_.unknown_protocol;
-            if (!ours) break;  // RFC 1122 §3.2.2: never an error about a broadcast
-            // The packet as it arrived, without the frame's padding.
-            const std::size_t size = Ipv4Header::kMinSize + result.packet.options.size() +
-                                     result.packet.payload.size();
-            send_unreachable(UnreachableCode::protocol, header.source, frame.payload.first(size),
-                             now);
-        }
+            // RFC 1122 §3.2.2: never an error about a broadcast.
+            if (ours) send_unreachable(UnreachableCode::protocol, header.source, raw, now);
     }
 }
 
@@ -181,8 +183,8 @@ void Stack::receive_icmp(const Ipv4Packet& packet, bool to_us, Instant now) {
             receive_echo_reply(packet.header.source, message, now);
             return;
         case IcmpType::destination_unreachable:
-            // Nothing that could be told about it exists yet.
-            ++stats_.unreachables_received;
+            if (!to_us) break;
+            receive_unreachable(message);
             return;
     }
     // RFC 1122 §3.2.2: unknown types are dropped without a word.
@@ -202,6 +204,56 @@ void Stack::receive_echo_reply(Ipv4Address source, const IcmpMessage& message, I
     ping_replies_.push_back({source, message.identifier, message.sequence, now - ping->sent,
                              {message.body.begin(), message.body.end()}});
     pings_.erase(ping);
+}
+
+// RFC 1122 §3.2.2.1: these must be passed on to whoever sent the packet.
+void Stack::receive_unreachable(const IcmpMessage& message) {
+    ++stats_.unreachables_received;
+    const auto quote = parse_icmp_quote(message.body);
+    if (!quote || quote->source != config_.ip || quote->protocol != IpProtocol::udp) return;
+    Reader ports(quote->payload);
+    const std::uint16_t source_port = ports.u16();
+    const std::uint16_t destination_port = ports.u16();
+    udp_.set_error(source_port, {quote->destination, destination_port, message.code});
+}
+
+void Stack::receive_udp(const Ipv4Packet& packet, bool to_us, std::span<const std::uint8_t> raw,
+                        Instant now) {
+    const Ipv4Header& ip = packet.header;
+    const auto result = parse_udp(packet.payload, ip.source, ip.destination);
+    if (!result) {
+        ++stats_.bad_udp;
+        return;
+    }
+    const UdpPacket& udp = result.packet;
+    const auto delivery = udp_.deliver(
+        udp.destination_port, {ip.source, udp.source_port, ip.destination,
+                               {udp.payload.begin(), udp.payload.end()}});
+    switch (delivery) {
+        case UdpPorts::Delivery::ok:
+            break;
+        case UdpPorts::Delivery::queue_full:
+            ++stats_.udp_queue_full;
+            break;
+        case UdpPorts::Delivery::no_port:
+            ++stats_.udp_no_port;
+            if (to_us) send_unreachable(UnreachableCode::port, ip.source, raw, now);
+            break;
+    }
+}
+
+SendResult Stack::udp_send_to(std::uint16_t port, Ipv4Address destination,
+                              std::uint16_t destination_port, std::span<const std::uint8_t> data,
+                              Instant now) {
+    if (!udp_.is_bound(port) || destination_port == 0) return SendResult::bad_port;
+    // Checked here so that an enormous span isn't copied first.
+    if (data.size() > config_.mtu - Ipv4Header::kMinSize - UdpPacket::kHeaderSize) {
+        return SendResult::too_big;
+    }
+    std::vector<std::uint8_t> packet(UdpPacket::kHeaderSize + data.size());
+    Writer out(packet);
+    write_udp(out, {port, destination_port, data}, config_.ip, destination);
+    return send_ipv4(destination, IpProtocol::udp, packet, now);
 }
 
 void Stack::send_unreachable(UnreachableCode code, Ipv4Address source,

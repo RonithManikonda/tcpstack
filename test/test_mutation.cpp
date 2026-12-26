@@ -97,8 +97,22 @@ Bytes icmp_frame(IcmpType type) {
     return finish(std::move(buffer), out);
 }
 
-// IPv4 with a 4-byte option (IHL 6) carrying a UDP-numbered payload, which no
-// parser behind IPv4 handles yet.
+Bytes udp_frame() {
+    const Bytes data{'q', 'u', 'e', 'r', 'y'};
+    Bytes buffer(128);
+    Writer out(buffer);
+    write_ethernet(out, {kMacB, kMacA, EtherType::ipv4});
+    Ipv4Header ip;
+    ip.protocol = IpProtocol::udp;
+    ip.source = kIpA;
+    ip.destination = kIpB;
+    write_ipv4(out, ip, UdpPacket::kHeaderSize + data.size());
+    write_udp(out, {40000, 53, data}, kIpA, kIpB);
+    return finish(std::move(buffer), out);
+}
+
+// IPv4 with a 4-byte option (IHL 6), and eight zero bytes where the UDP header
+// should be.
 Bytes ipv4_options_frame() {
     Bytes buffer(128);
     Writer out(buffer);
@@ -171,7 +185,8 @@ void fix_checksums(Bytes& frame) {
 
 TEST(Mutation, SeedFramesPassEveryCheck) {
     for (const Bytes& frame : {arp_frame(), syn_frame(), data_frame(), ipv4_options_frame(),
-                              icmp_frame(IcmpType::echo_request), icmp_frame(IcmpType::echo_reply)}) {
+                              icmp_frame(IcmpType::echo_request), icmp_frame(IcmpType::echo_reply),
+                              udp_frame()}) {
         fuzz::Reached reached;
         EXPECT_EQ(fuzz::check_frame(frame, &reached), nullptr) << hex_dump(frame);
         EXPECT_TRUE(reached.arp || reached.ipv4) << hex_dump(frame);
@@ -181,6 +196,8 @@ TEST(Mutation, SeedFramesPassEveryCheck) {
     EXPECT_TRUE(reached.tcp);
     ASSERT_EQ(fuzz::check_frame(icmp_frame(IcmpType::echo_request), &reached), nullptr);
     EXPECT_TRUE(reached.icmp);
+    ASSERT_EQ(fuzz::check_frame(udp_frame(), &reached), nullptr);
+    EXPECT_TRUE(reached.udp);
 }
 
 TEST(Mutation, MutatedFramesNeverBreakAParser) {
@@ -189,12 +206,15 @@ TEST(Mutation, MutatedFramesNeverBreakAParser) {
     std::mt19937_64 rng(seed);
 
     const std::vector<Bytes> seeds{arp_frame(), syn_frame(), data_frame(), ipv4_options_frame(),
-                              icmp_frame(IcmpType::echo_request), icmp_frame(IcmpType::echo_reply)};
+                              icmp_frame(IcmpType::echo_request), icmp_frame(IcmpType::echo_reply),
+                              udp_frame()};
     constexpr int kRounds = 40000;
-    int arp = 0, ipv4 = 0, icmp = 0, tcp = 0;
+    int arp = 0, ipv4 = 0, icmp = 0, tcp = 0, udp = 0;
     // One stack sees every frame, at the address most of them are sent to, so
     // whatever they do to its state adds up.
     Stack stack({.mac = kMacB, .ip = kIpB});
+    stack.udp_bind(53);
+    std::uint64_t datagrams = 0;
     Instant now;
     for (int round = 0; round < kRounds; ++round) {
         Bytes frame = seeds[rng() % seeds.size()];
@@ -218,10 +238,13 @@ TEST(Mutation, MutatedFramesNeverBreakAParser) {
         const auto next = stack.next_deadline();
         ASSERT_TRUE(!next || *next > now) << "round " << round;
 
+        if (stack.udp_receive_from(53)) ++datagrams;
+
         arp += reached.arp;
         ipv4 += reached.ipv4;
         icmp += reached.icmp;
         tcp += reached.tcp;
+        udp += reached.udp;
     }
     // The mutations are only useful if a good share still gets through each
     // layer; otherwise the deep code is never fed anything.
@@ -229,8 +252,10 @@ TEST(Mutation, MutatedFramesNeverBreakAParser) {
     EXPECT_GT(ipv4, kRounds / 10);
     EXPECT_GT(icmp, kRounds / 20);
     EXPECT_GT(tcp, kRounds / 20);
+    EXPECT_GT(udp, kRounds / 40);  // only one seed frame in seven is UDP
     // And some must get an answer out of the stack.
     EXPECT_GT(stack.stats().echo_requests, static_cast<std::uint64_t>(kRounds / 100));
+    EXPECT_GT(datagrams, static_cast<std::uint64_t>(kRounds / 100));
 }
 
 // The options area alone, from random bytes: every length, kind and truncation.
