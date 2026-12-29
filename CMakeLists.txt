@@ -53,6 +53,7 @@ add_library(tcpstack STATIC
   src/hex.cpp
   src/icmp.cpp
   src/ipv4.cpp
+  src/seq_num.cpp
   src/stack.cpp
   src/tcp_header.cpp
   src/time.cpp

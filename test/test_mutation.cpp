@@ -59,7 +59,7 @@ Bytes tcp_frame(const TcpHeader& header, const TcpOptions& options, std::span<co
 
 // A SYN with every option the stack understands.
 Bytes syn_frame() {
-    TcpHeader header{.source_port = 40000, .destination_port = 80, .seq = 1000,
+    TcpHeader header{.source_port = 40000, .destination_port = 80, .seq = SeqNum(1000),
                      .flags = tcp_flags::syn, .window = 65535};
     TcpOptions options;
     options.mss = 1460;
@@ -71,12 +71,12 @@ Bytes syn_frame() {
 
 // A data segment carrying SACK blocks and timestamps.
 Bytes data_frame() {
-    TcpHeader header{.source_port = 80, .destination_port = 40000, .seq = 5000, .ack = 1001,
-                     .flags = tcp_flags::ack | tcp_flags::psh, .window = 512};
+    TcpHeader header{.source_port = 80, .destination_port = 40000, .seq = SeqNum(5000),
+                     .ack = SeqNum(1001), .flags = tcp_flags::ack | tcp_flags::psh, .window = 512};
     TcpOptions options;
     options.timestamps = TcpTimestamps{77, 66};
-    options.sack_blocks[0] = {2000, 3000};
-    options.sack_blocks[1] = {4000, 4500};
+    options.sack_blocks[0] = {SeqNum(2000), SeqNum(3000)};
+    options.sack_blocks[1] = {SeqNum(4000), SeqNum(4500)};
     options.sack_count = 2;
     const Bytes data{'h', 'e', 'l', 'l', 'o', ',', ' ', 't', 'c', 'p'};
     return tcp_frame(header, options, data);
@@ -289,7 +289,7 @@ TEST(Mutation, SecondSackOptionReplacesTheFirst) {
     TcpOptions options;
     ASSERT_EQ(parse_tcp_options(*bytes, options), TcpError::none);
     TcpOptions expected;
-    expected.sack_blocks[0] = {7, 8};
+    expected.sack_blocks[0] = {SeqNum(7), SeqNum(8)};
     expected.sack_count = 1;
     EXPECT_EQ(options, expected);
 }

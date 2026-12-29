@@ -1,7 +1,6 @@
 // TCP segment headers and options (RFC 9293 §3.1), plus the options from later
 // RFCs that the stack uses: window scale and timestamps (RFC 7323), and SACK
-// (RFC 2018). Sequence numbers are plain integers here; wraparound arithmetic
-// comes with the connection code.
+// (RFC 2018).
 #pragma once
 
 #include <array>
@@ -12,6 +11,7 @@
 
 #include "tcpstack/address.hpp"
 #include "tcpstack/bytes.hpp"
+#include "tcpstack/seq_num.hpp"
 
 namespace tcpstack {
 
@@ -34,8 +34,8 @@ struct TcpHeader {
 
     std::uint16_t source_port = 0;
     std::uint16_t destination_port = 0;
-    std::uint32_t seq = 0;
-    std::uint32_t ack = 0;
+    SeqNum seq{};
+    SeqNum ack{};
     std::uint8_t flags = 0;
     std::uint16_t window = 0;  // unscaled, as on the wire
     std::uint16_t urgent = 0;
@@ -46,8 +46,8 @@ struct TcpHeader {
 };
 
 struct SackBlock {
-    std::uint32_t left = 0;   // first sequence number in the block
-    std::uint32_t right = 0;  // one past the last
+    SeqNum left{};   // first sequence number in the block
+    SeqNum right{};  // one past the last
 
     bool operator==(const SackBlock&) const = default;
 };

@@ -52,8 +52,8 @@ void read_option(std::uint8_t kind, std::span<const std::uint8_t> body, TcpOptio
             // so none survive past the new count, where operator== would see them.
             out.sack_blocks = {};
             for (std::size_t i = 0; i < n; ++i) {
-                const std::uint32_t left = in.u32();
-                out.sack_blocks[i] = SackBlock{left, in.u32()};
+                const SeqNum left(in.u32());
+                out.sack_blocks[i] = SackBlock{left, SeqNum(in.u32())};
             }
             out.sack_count = n;
             break;
@@ -94,8 +94,8 @@ TcpParseResult parse_tcp(std::span<const std::uint8_t> segment, Ipv4Address sour
     auto& header = result.segment.header;
     header.source_port = in.u16();
     header.destination_port = in.u16();
-    header.seq = in.u32();
-    header.ack = in.u32();
+    header.seq = SeqNum(in.u32());
+    header.ack = SeqNum(in.u32());
     const std::uint8_t offset_reserved = in.u8();
     header.flags = in.u8();
     header.window = in.u16();
@@ -151,8 +151,8 @@ void write_tcp(Writer& out, const TcpHeader& header, const TcpOptions& options,
 
     out.u16(header.source_port);
     out.u16(header.destination_port);
-    out.u32(header.seq);
-    out.u32(header.ack);
+    out.u32(header.seq.value());
+    out.u32(header.ack.value());
     out.u8(static_cast<std::uint8_t>(header_length / 4 << 4));
     out.u8(header.flags);
     out.u16(header.window);
@@ -195,8 +195,8 @@ void write_tcp(Writer& out, const TcpHeader& header, const TcpOptions& options,
         out.u8(kSack);
         out.u8(static_cast<std::uint8_t>(2 + options.sack_count * kSackBlockLength));
         for (const auto& block : options.sacks()) {
-            out.u32(block.left);
-            out.u32(block.right);
+            out.u32(block.left.value());
+            out.u32(block.right.value());
         }
     }
     out.bytes(payload);

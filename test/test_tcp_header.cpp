@@ -17,6 +17,7 @@ using tcpstack::Ipv4Address;
 using tcpstack::parse_tcp;
 using tcpstack::parse_tcp_options;
 using tcpstack::SackBlock;
+using tcpstack::SeqNum;
 using tcpstack::tcp_options_size;
 using tcpstack::TcpError;
 using tcpstack::TcpHeader;
@@ -48,8 +49,8 @@ constexpr std::string_view kSynHex =
 const TcpHeader kSynHeader{
     .source_port = 40000,
     .destination_port = 80,
-    .seq = 0x01020304,
-    .ack = 0,
+    .seq = SeqNum(0x01020304),
+    .ack = SeqNum(0),
     .flags = tcp_flags::syn,
     .window = 0xffff,
     .urgent = 0,
@@ -121,14 +122,14 @@ TEST(TcpHeader, ParseDataSegmentWithSack) {
     const auto result = parse_tcp(segment, kServer, kClient);
     ASSERT_TRUE(result);
     const auto& header = result.segment.header;
-    EXPECT_EQ(header.seq, 0x0a0b0c0du);
-    EXPECT_EQ(header.ack, 0x01020305u);
+    EXPECT_EQ(header.seq, SeqNum(0x0a0b0c0d));
+    EXPECT_EQ(header.ack, SeqNum(0x01020305));
     EXPECT_TRUE(header.has(tcp_flags::ack | tcp_flags::psh));
     EXPECT_EQ(header.window, 512);
     const auto& options = result.segment.options;
     EXPECT_EQ(options.timestamps, (TcpTimestamps{2, 1}));
     ASSERT_EQ(options.sack_count, 1u);
-    EXPECT_EQ(options.sacks()[0], (SackBlock{0x100, 0x200}));
+    EXPECT_EQ(options.sacks()[0], (SackBlock{SeqNum(0x100), SeqNum(0x200)}));
     EXPECT_EQ(Bytes(result.segment.payload.begin(), result.segment.payload.end()), hex("68656c6c6f"));
 }
 
@@ -136,15 +137,15 @@ TEST(TcpHeader, WriteDataSegmentMatchesTheWireBytes) {
     const TcpHeader header{
         .source_port = 80,
         .destination_port = 40000,
-        .seq = 0x0a0b0c0d,
-        .ack = 0x01020305,
+        .seq = SeqNum(0x0a0b0c0d),
+        .ack = SeqNum(0x01020305),
         .flags = tcp_flags::ack | tcp_flags::psh,
         .window = 512,
         .urgent = 0,
     };
     TcpOptions options;
     options.timestamps = TcpTimestamps{2, 1};
-    options.sack_blocks[0] = SackBlock{0x100, 0x200};
+    options.sack_blocks[0] = SackBlock{SeqNum(0x100), SeqNum(0x200)};
     options.sack_count = 1;
     EXPECT_EQ(write(header, options, hex("68656c6c6f"), kServer, kClient), hex(kDataHex));
 }
@@ -233,7 +234,7 @@ TEST(TcpOptions, SackBlockCounts) {
     const auto four = options_of(
         "0522 00000001 00000002 00000003 00000004 00000005 00000006 00000007 00000008");
     ASSERT_EQ(four.sack_count, 4u);
-    EXPECT_EQ(four.sacks()[3], (SackBlock{7, 8}));
+    EXPECT_EQ(four.sacks()[3], (SackBlock{SeqNum(7), SeqNum(8)}));
     // Zero blocks, five blocks, and a length that isn't 2 + 8n are all ignored.
     EXPECT_EQ(options_of("0502").sack_count, 0u);
     EXPECT_EQ(options_of("052a" + std::string(80, '0')).sack_count, 0u);
@@ -253,8 +254,8 @@ TEST(TcpOptions, WriteThenParseEveryCombination) {
         if (mask & 4) options.sack_permitted = true;
         if (mask & 8) options.timestamps = TcpTimestamps{0xdeadbeef, 0x01020304};
         if (mask & 16) {
-            options.sack_blocks[0] = SackBlock{10, 20};
-            options.sack_blocks[1] = SackBlock{0xfffffff0, 0x10};  // across the wrap
+            options.sack_blocks[0] = SackBlock{SeqNum(10), SeqNum(20)};
+            options.sack_blocks[1] = SackBlock{SeqNum(0xfffffff0), SeqNum(0x10)};  // across the wrap
             options.sack_count = 2;
         }
         const std::size_t size = tcp_options_size(options);
