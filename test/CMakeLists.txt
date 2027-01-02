@@ -23,6 +23,7 @@ set(TCPSTACK_TESTS
   test_rate_limiter
   test_seq_num
   test_stack
+  test_tcp
   test_tcp_header
   test_event_queue
   test_time

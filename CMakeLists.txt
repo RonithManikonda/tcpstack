@@ -55,6 +55,7 @@ add_library(tcpstack STATIC
   src/ipv4.cpp
   src/seq_num.cpp
   src/stack.cpp
+  src/tcp.cpp
   src/tcp_header.cpp
   src/time.cpp
   src/udp.cpp

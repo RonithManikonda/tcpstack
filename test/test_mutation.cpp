@@ -214,6 +214,7 @@ TEST(Mutation, MutatedFramesNeverBreakAParser) {
     // whatever they do to its state adds up.
     Stack stack({.mac = kMacB, .ip = kIpB});
     stack.udp_bind(53);
+    stack.tcp_listen(80);  // where the SYNs go; the data segments are for a closed port
     std::uint64_t datagrams = 0;
     Instant now;
     for (int round = 0; round < kRounds; ++round) {
@@ -256,6 +257,7 @@ TEST(Mutation, MutatedFramesNeverBreakAParser) {
     // And some must get an answer out of the stack.
     EXPECT_GT(stack.stats().echo_requests, static_cast<std::uint64_t>(kRounds / 100));
     EXPECT_GT(datagrams, static_cast<std::uint64_t>(kRounds / 100));
+    EXPECT_GT(stack.stats().tcp_resets_sent, static_cast<std::uint64_t>(kRounds / 100));
 }
 
 // The options area alone, from random bytes: every length, kind and truncation.

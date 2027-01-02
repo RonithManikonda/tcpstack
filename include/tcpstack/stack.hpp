@@ -25,6 +25,7 @@
 #include "tcpstack/ipv4.hpp"
 #include "tcpstack/net_device.hpp"
 #include "tcpstack/rate_limiter.hpp"
+#include "tcpstack/tcp.hpp"
 #include "tcpstack/time.hpp"
 #include "tcpstack/udp.hpp"
 
@@ -52,6 +53,7 @@ struct StackConfig {
     // When full, the oldest is forgotten.
     std::size_t max_pings = 32;
     UdpConfig udp{};
+    TcpConfig tcp{};
 };
 
 // What became of a packet the stack was asked to send.
@@ -96,6 +98,10 @@ struct StackStats {
     std::uint64_t bad_udp = 0;
     std::uint64_t udp_no_port = 0;
     std::uint64_t udp_queue_full = 0;     // the application isn't reading fast enough
+    std::uint64_t bad_tcp = 0;
+    std::uint64_t tcp_no_match = 0;       // for no connection and no listener
+    std::uint64_t tcp_ignored = 0;        // broadcast, or nothing handles it yet
+    std::uint64_t tcp_resets_sent = 0;
     std::uint64_t icmp_errors_sent = 0;
     std::uint64_t icmp_errors_limited = 0;  // not sent, because of the rate limit
     std::uint64_t transmit_queue_full = 0;  // frames of our own
@@ -160,6 +166,11 @@ public:
         return udp_.take_error(port);
     }
 
+    // Starts listening on a TCP port. False if it is 0 or taken, or there are too
+    // many. Connections can't be accepted yet: a SYN to the port goes unanswered.
+    bool tcp_listen(std::uint16_t port) { return tcp_.listen(port); }
+    bool tcp_close_listener(std::uint16_t port) { return tcp_.close_listener(port); }
+
     const StackStats& stats() const { return stats_; }
     const ArpCache& arp_cache() const { return arp_; }
 
@@ -174,6 +185,10 @@ private:
     // `raw` is the whole IPv4 packet, for quoting in an ICMP error.
     void receive_udp(const Ipv4Packet& packet, bool to_us, std::span<const std::uint8_t> raw,
                      Instant now);
+
+    void receive_tcp(const Ipv4Packet& packet, bool to_us, Instant now);
+    // Answers a segment that is not wanted, unless it is a reset.
+    void send_reset(Ipv4Address destination, const TcpSegment& segment, Instant now);
 
     // Tells the sender of `raw`, a whole IPv4 packet that was addressed to this
     // host alone, that nothing here takes it.
@@ -208,6 +223,7 @@ private:
     std::deque<SentPing> pings_;
     std::deque<PingReply> ping_replies_;
     UdpPorts udp_;
+    TcpTable tcp_;
     StackStats stats_;
 };
 

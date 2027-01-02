@@ -21,9 +21,11 @@ and sends ARP requests, picks the next hop, checks incoming IPv4 packets and tel
 its driver when it next needs to be called. It answers pings, sends its own, and
 reports protocols it doesn't know with a rate-limited ICMP error. Two of them can
 ping each other in the simulator, and exchange UDP datagrams between bound ports;
-a datagram to a closed port comes back to its sender as an error. There is no
-connection handling yet, so no TCP beyond its headers and wraparound-safe
-sequence numbers.
+a datagram to a closed port comes back to its sender as an error.
+
+TCP is only beginning. Segments are matched to a connection or a listening port,
+and one that belongs to neither is answered with a reset, so connecting to a
+closed port is refused at once. Nothing can open a connection yet.
 
 [docs/simulator.md](docs/simulator.md) explains how the simulator works, how to
 replay a failing seed and how to open its capture.

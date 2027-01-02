@@ -222,15 +222,29 @@ inline const char* check_frame(Bytes data, Reached* reached = nullptr) {
     }
 }
 
+// Whether the frame carries a valid TCP segment with RST set.
+inline bool is_tcp_reset(Bytes data) {
+    const auto frame = parse_ethernet(data);
+    if (!frame || frame->header.type != EtherType::ipv4) return false;
+    const auto ip = parse_ipv4(frame->payload);
+    if (!ip || ip.packet.header.protocol != IpProtocol::tcp) return false;
+    const auto tcp = parse_tcp(ip.packet.payload, ip.packet.header.source, ip.packet.header.destination);
+    return tcp && tcp.segment.header.has(tcp_flags::rst);
+}
+
 // Feeds one frame to a stack and looks at what it sends in return: only packets
 // any parser would accept, from its own addresses, no longer than the MTU. A
 // frame can set off one answer, plus whatever was waiting for ARP.
 inline const char* check_stack(Stack& stack, Bytes data, Instant now) {
     const StackConfig& config = stack.config();
     const std::uint64_t sent_before = stack.stats().frames_sent;
+    const std::uint64_t resets_before = stack.stats().tcp_resets_sent;
     stack.receive(data, now);
     if (stack.stats().frames_sent - sent_before > 1 + config.arp.max_packets_per_address) {
         return "stack: too many answers";
+    }
+    if (stack.stats().tcp_resets_sent != resets_before && is_tcp_reset(data)) {
+        return "stack: answered a reset with a reset";
     }
     while (const auto frame = stack.next_frame()) {
         if (frame->size() > EthernetHeader::kSize + config.mtu) return "stack: frame over the MTU";

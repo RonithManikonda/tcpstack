@@ -34,7 +34,8 @@ Stack::Stack(const StackConfig& config)
     : config_(config), netmask_(mask_of(std::min<std::uint8_t>(config.prefix_length, 32))),
       arp_(config.arp),
       icmp_errors_(config.icmp_error_burst, config.icmp_error_interval),
-      udp_(config.udp) {
+      udp_(config.udp),
+      tcp_(config.tcp) {
     auto require = [](bool ok, const char* what) {
         if (!ok) throw std::invalid_argument(what);
     };
@@ -153,6 +154,9 @@ void Stack::receive_ipv4(const EthernetFrame& frame, Instant now) {
         case IpProtocol::udp:
             receive_udp(result.packet, ours, raw, now);
             break;
+        case IpProtocol::tcp:
+            receive_tcp(result.packet, ours, now);
+            break;
         default:
             ++stats_.unknown_protocol;
             // RFC 1122 §3.2.2: never an error about a broadcast.
@@ -239,6 +243,56 @@ void Stack::receive_udp(const Ipv4Packet& packet, bool to_us, std::span<const st
             ++stats_.udp_no_port;
             if (to_us) send_unreachable(UnreachableCode::port, ip.source, raw, now);
             break;
+    }
+}
+
+void Stack::receive_tcp(const Ipv4Packet& packet, bool to_us, Instant now) {
+    const Ipv4Header& ip = packet.header;
+    const auto result = parse_tcp(packet.payload, ip.source, ip.destination);
+    if (!result) {
+        ++stats_.bad_tcp;
+        return;
+    }
+    // A connection has two ends. RFC 9293 §3.9.2.3 (MUST-57) has a broadcast SYN
+    // dropped in silence, and no other segment makes more sense as a broadcast.
+    if (!to_us) {
+        ++stats_.tcp_ignored;
+        return;
+    }
+    const TcpSegment& segment = result.segment;
+    const TcpConnectionId id{{ip.destination, segment.header.destination_port},
+                             {ip.source, segment.header.source_port}};
+    switch (tcp_.find(id).owner) {
+        case TcpTable::Owner::nobody:
+            ++stats_.tcp_no_match;
+            send_reset(ip.source, segment, now);
+            break;
+        case TcpTable::Owner::listener:
+            // RFC 9293 §3.10.7.2: a listener has sent nothing, so there is nothing
+            // to acknowledge. Most likely the peer has a connection from before a
+            // restart. A SYN should open a connection, but that isn't there yet.
+            if (segment.header.has(tcp_flags::ack)) {
+                send_reset(ip.source, segment, now);
+            } else {
+                ++stats_.tcp_ignored;
+            }
+            break;
+        case TcpTable::Owner::connection:
+            ++stats_.tcp_ignored;  // nothing opens connections yet
+            break;
+    }
+}
+
+// Not rate limited like ICMP errors: a reset is never larger than what it
+// answers and never answered itself, so it can't be used to amplify a flood.
+void Stack::send_reset(Ipv4Address destination, const TcpSegment& segment, Instant now) {
+    const auto header = tcp_reset_for(segment);
+    if (!header) return;
+    std::array<std::uint8_t, TcpHeader::kMinSize> packet{};
+    Writer out(packet);
+    write_tcp(out, *header, {}, {}, config_.ip, destination);
+    if (send_ipv4(destination, IpProtocol::tcp, packet, now) == SendResult::ok) {
+        ++stats_.tcp_resets_sent;
     }
 }
 
